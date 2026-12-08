@@ -7,7 +7,9 @@ use BrowserDriver\DriverException;
 use BrowserDriver\Page as DriverPage;
 use Illuminate\Support\Str;
 use Laravel\Dusk\Browser as DuskBrowser;
-use Laravel\Dusk\Dusk;
+use Closure;
+use Laravel\Dusk\Component;
+use Laravel\Dusk\ElementResolver;
 use Laravel\Dusk\Page;
 use PHPUnit\Framework\Assert as PHPUnit;
 
@@ -20,11 +22,44 @@ use PHPUnit\Framework\Assert as PHPUnit;
 class Browser extends DuskBrowser
 {
     /**
+     * How long assertions retry before failing. Zero fails straight away, as Dusk does.
+     *
+     * @var int
+     */
+    public static $assertionWaitSeconds = 0;
+
+    /**
      * Create a new browser instance.
      */
-    public function __construct(public DriverPage $driverPage)
+    public function __construct(public DriverPage $driverPage, $resolver = null)
     {
-        parent::__construct(null);
+        parent::__construct(null, $resolver);
+    }
+
+    public function with($selector, Closure $callback)
+    {
+        $callback($this->scoped($this->resolver->format($selector), $selector));
+
+        return $this;
+    }
+
+    public function elsewhere($selector, Closure $callback)
+    {
+        $callback($this->scoped('body '.$selector, $selector));
+
+        return $this;
+    }
+
+    public function component(Component $component)
+    {
+        return $this->scoped($this->resolver->format($component), $component);
+    }
+
+    public function keys($selector, ...$keys)
+    {
+        $this->driverPage->keys($this->format($selector), $keys);
+
+        return $this;
     }
 
     public function visit($url)
@@ -81,7 +116,7 @@ class Browser extends DuskBrowser
 
     public function press($button)
     {
-        $this->driverPage->click('button='.$this->format($button));
+        $this->driverPage->click($this->lookup('button', $button));
 
         return $this;
     }
@@ -93,7 +128,7 @@ class Browser extends DuskBrowser
 
     public function clickLink($link, $element = 'a')
     {
-        $this->driverPage->click('link='.$link);
+        $this->driverPage->click($this->lookup('link', $link));
 
         return $this;
     }
@@ -199,27 +234,17 @@ class Browser extends DuskBrowser
 
     public function waitForText($text, $seconds = null, $ignoreCase = false)
     {
-        return $this->waitForTextIn('body', $text, $seconds, $ignoreCase);
+        return $this->waitForTextIn('', $text, $seconds, $ignoreCase);
     }
 
     public function waitForTextIn($selector, $text, $seconds = null, $ignoreCase = false)
     {
-        if ($ignoreCase) {
-            $script = sprintf(
-                'return document.querySelector(%s)?.innerText.toLowerCase().includes(%s)',
-                json_encode($this->format($selector)),
-                json_encode(Str::lower($text)),
-            );
-
-            return $this->waitUntil($script, $seconds);
-        }
-
-        return $this->waiting($seconds, fn () => $this->driverPage->run('text', [$this->format($selector), $text, true]));
+        return $this->waiting($seconds, fn () => $this->driverPage->run('sees', [$this->format($selector) ?: 'body', $text, (bool) $ignoreCase]));
     }
 
     public function waitForLink($link, $seconds = null)
     {
-        return $this->waiting($seconds, fn () => $this->driverPage->run('present', ['link='.$link]));
+        return $this->waiting($seconds, fn () => $this->driverPage->run('present', [$this->lookup('link', $link)]));
     }
 
     public function waitForLocation($path, $seconds = null)
@@ -244,34 +269,27 @@ class Browser extends DuskBrowser
 
     public function assertSeeIn($selector, $text, $ignoreCase = false)
     {
-        $target = $this->format($selector ?: 'body');
-
-        if ($ignoreCase) {
-            return $this->asserting(
-                fn () => $this->waitForTextIn($target, $text, null, true),
-                "Did not see expected text [{$text}] within element [{$target}].",
-            );
-        }
+        $target = $this->format($selector ?: '') ?: 'body';
 
         return $this->asserting(
-            fn () => $this->driverPage->run('text', [$target, $text, true]),
+            fn () => $this->driverPage->run('sees', [$target, $text, (bool) $ignoreCase]),
             "Did not see expected text [{$text}] within element [{$target}].",
         );
     }
 
     public function assertDontSeeIn($selector, $text, $ignoreCase = false)
     {
-        $target = $this->format($selector ?: 'body');
+        $target = $this->format($selector ?: '') ?: 'body';
 
         return $this->asserting(
-            fn () => $this->driverPage->run('noText', [$target, $text]),
+            fn () => $this->driverPage->run('noText', [$target, $text, (bool) $ignoreCase]),
             "Saw unexpected text [{$text}] within element [{$target}].",
         );
     }
 
     public function assertSeeLink($link)
     {
-        return $this->asserting(fn () => $this->driverPage->run('present', ['link='.$link]), "Did not see expected link [{$link}].");
+        return $this->asserting(fn () => $this->driverPage->run('present', [$this->lookup('link', $link)]), "Did not see expected link [{$link}].");
     }
 
     public function assertPathIs($path)
@@ -354,6 +372,20 @@ class Browser extends DuskBrowser
         return $this->assertInputValue($field, $value);
     }
 
+    public function assertRadioSelected($field, $value)
+    {
+        $target = $this->checkable($field, $value, 'radio');
+
+        return $this->asserting(fn () => $this->driverPage->run('isChecked', [$target, true]), "Expected radio [{$field}] to be selected, but it wasn't.");
+    }
+
+    public function assertRadioNotSelected($field, $value = null)
+    {
+        $target = $this->checkable($field, $value, 'radio');
+
+        return $this->asserting(fn () => $this->driverPage->run('isChecked', [$target, false]), "Radio [{$field}] was unexpectedly selected.");
+    }
+
     public function assertChecked($field, $value = null)
     {
         $target = $this->checkable($field, $value, 'checkbox');
@@ -417,11 +449,46 @@ class Browser extends DuskBrowser
     }
 
     /**
-     * Turn Dusk's "@name" shorthand into a [dusk="name"] attribute selector.
+     * A browser scoped to the given selector, sharing this one's page.
+     */
+    protected function scoped(string $prefix, $selector): static
+    {
+        $browser = new static($this->driverPage, new ElementResolver(null, $prefix));
+
+        if ($this->page) {
+            $browser->onWithoutAssert($this->page);
+        }
+
+        if ($selector instanceof Component) {
+            $browser->onComponent($selector, $this->resolver);
+        }
+
+        return $browser;
+    }
+
+    /**
+     * A CSS selector as Dusk resolves it: page and component elements, "@name", and the scope.
      */
     protected function format(string $selector): string
     {
-        return preg_replace('/@([\w\-.:]+)/', '['.Dusk::$selectorHtmlAttribute.'="$1"]', $selector);
+        return $this->resolver->format($selector);
+    }
+
+    /**
+     * A Dusk-style lookup ("button", "link" or "field") of the given name, inside the scope.
+     */
+    protected function lookup(string $kind, string $name): string
+    {
+        $prefix = $this->resolver->prefix;
+        $this->resolver->prefix = '';
+
+        try {
+            $target = $kind.'='.$this->resolver->format($name);
+        } finally {
+            $this->resolver->prefix = $prefix;
+        }
+
+        return trim((string) $prefix) === '' ? $target : $prefix.' >>> '.$target;
     }
 
     /**
@@ -429,7 +496,7 @@ class Browser extends DuskBrowser
      */
     protected function field(string $field): string
     {
-        return 'field='.$this->format($field);
+        return $this->lookup('field', $field);
     }
 
     /**
@@ -439,7 +506,7 @@ class Browser extends DuskBrowser
     {
         return $value === null
             ? $this->field($field)
-            : sprintf('input[type=%s][name="%s"][value="%s"]', $type, addslashes($field), addslashes($value));
+            : $this->format(sprintf('input[type=%s][name="%s"][value="%s"]', $type, addslashes($field), addslashes($value)));
     }
 
     /**
@@ -477,7 +544,7 @@ class Browser extends DuskBrowser
     protected function asserting(callable $check, string $message): static
     {
         try {
-            $check();
+            $this->waiting(static::$assertionWaitSeconds, $check);
         } catch (DriverException $exception) {
             PHPUnit::fail($message."\n".$exception->getMessage());
         }
