@@ -8,7 +8,44 @@
     const FALLBACK_TICK_MS = 16;
     const ANIMATION_EVENTS = ['transitionend', 'transitioncancel', 'animationend', 'animationcancel'];
 
-    const $ = (selector) => document.querySelector(selector);
+    const tryQuery = (selector) => {
+        try {
+            return document.querySelector(selector);
+        } catch {
+            return null;
+        }
+    };
+
+    // Dusk-style lookups, by prefix: "button=Save" (selector, name, value or text, in that order),
+    // "link=Docs" (link text) and "field=email" (id, then input, textarea or select name).
+    const findButton = (text) => {
+        const candidates = [...document.querySelectorAll('button, input[type=submit], input[type=button], input[type=reset]')];
+
+        return tryQuery(text)
+            ?? candidates.find((el) => el.name === text)
+            ?? candidates.find((el) => el.tagName === 'INPUT' && el.value === text)
+            ?? candidates.find((el) => textOf(el).includes(text));
+    };
+
+    const findLink = (text) => [...document.querySelectorAll('a')].find((el) => textOf(el).includes(text));
+
+    const findField = (name) => {
+        const escaped = CSS.escape(name);
+
+        return document.getElementById(name)
+            ?? tryQuery(`input[name="${escaped}"]`)
+            ?? tryQuery(`textarea[name="${escaped}"]`)
+            ?? tryQuery(`select[name="${escaped}"]`)
+            ?? tryQuery(name);
+    };
+
+    const $ = (selector) => {
+        if (selector.startsWith('button=')) return findButton(selector.slice(7));
+        if (selector.startsWith('link=')) return findLink(selector.slice(5));
+        if (selector.startsWith('field=')) return findField(selector.slice(6));
+
+        return document.querySelector(selector);
+    };
 
     // Resolve with check()'s first truthy value. Re-checks on every DOM mutation and animation end,
     // with a one-frame fallback tick for changes neither reports (layout, scroll).
@@ -58,7 +95,10 @@
         ANIMATION_EVENTS.forEach((name) => document.addEventListener(name, recheck, true));
     });
 
-    const textOf = (el) => (el.textContent ?? '').replace(/\s+/g, ' ').trim();
+    // Rendered text, as a user (and WebDriver) sees it: hidden elements and script contents left out.
+    const textOf = (el) => (el.innerText ?? el.textContent ?? '').replace(/\s+/g, ' ').trim();
+
+    const found = (selector, timeout) => until(() => $(selector), timeout, () => `${selector} was not found`);
 
     const isVisible = (el) => {
         if (!el || !el.isConnected) {
@@ -173,6 +213,104 @@
                 timeout,
                 () => `${selector} matched ${document.querySelectorAll(selector).length} elements, expected ${expected}`,
             );
+
+            return true;
+        },
+
+        async noText(selector, unexpected, timeout) {
+            await until(() => {
+                const el = $(selector);
+
+                return !el || !textOf(el).includes(unexpected);
+            }, timeout, () => `${selector} still contains "${unexpected}"`);
+
+            return true;
+        },
+
+        async read(selector, timeout) {
+            return textOf(await found(selector, timeout));
+        },
+
+        async value(selector, timeout) {
+            return (await found(selector, timeout)).value ?? null;
+        },
+
+        async attribute(selector, name, timeout) {
+            return (await found(selector, timeout)).getAttribute(name);
+        },
+
+        async setValue(selector, value, timeout) {
+            syntheticFill(await found(selector, timeout), value);
+
+            return true;
+        },
+
+        async inputValue(selector, expected, timeout) {
+            await until(() => $(selector)?.value === expected, timeout, () => {
+                const el = $(selector);
+
+                return el ? `${selector} has value "${el.value}", expected "${expected}"` : `${selector} was not found`;
+            });
+
+            return true;
+        },
+
+        async checked(selector, timeout) {
+            return Boolean((await found(selector, timeout)).checked);
+        },
+
+        async isChecked(selector, expected, timeout) {
+            await until(() => {
+                const el = $(selector);
+
+                return el && Boolean(el.checked) === expected;
+            }, timeout, () => `${selector} is ${expected ? 'not checked' : 'checked'}`);
+
+            return true;
+        },
+
+        async select(selector, value, timeout) {
+            const el = await until(() => {
+                const el = $(selector);
+
+                return el && !el.disabled ? el : null;
+            }, timeout, () => `${selector} is not selectable`);
+
+            const options = [...el.options];
+            const option = options.find((o) => o.value === String(value)) ?? options.find((o) => textOf(o) === String(value));
+
+            if (!option) {
+                throw new Error(`${selector} has no option "${value}"`);
+            }
+
+            el.value = option.value;
+            el.dispatchEvent(new Event('input', { bubbles: true }));
+            el.dispatchEvent(new Event('change', { bubbles: true }));
+
+            return true;
+        },
+
+        // Dusk-style path match: "*" is a wildcard.
+        async pathIs(expected, timeout) {
+            const pattern = new RegExp(`^${expected.split('*').map((part) => part.replace(/[.+?^${}()|[\]\\]/g, '\\$&')).join('.*')}$`);
+
+            await until(() => pattern.test(location.pathname), timeout, () => `the path is "${location.pathname}", expected "${expected}"`);
+
+            return true;
+        },
+
+        // Waits for a script, written as a function body or a bare expression, to return something truthy.
+        async waitScript(source, timeout) {
+            const body = source.trimStart().startsWith('return') ? source : `return ${source}`;
+            const check = new Function(body);
+
+            await until(() => check(), timeout, () => `"${source}" never returned true`);
+
+            return true;
+        },
+
+        async present(selector, timeout) {
+            await found(selector, timeout);
 
             return true;
         },
