@@ -153,6 +153,11 @@ async fn handle(browser: &Browser, pages: &mut HashMap<String, Page>, next_page:
             page.batch(&steps).await.map(|_| Value::Null)?
         }
         "evaluate" => page.evaluate(string("expression")?).await?,
+        "dialog" => page.dialog().unwrap_or(Value::Null),
+        "handleDialog" => {
+            let accept = request.get("accept").and_then(Value::as_bool).unwrap_or(true);
+            page.handle_dialog(accept, request.get("text").and_then(Value::as_str)).await.map(|_| Value::Null)?
+        }
         "cdp" => page.cdp(string("method")?, request.get("params").cloned().unwrap_or_else(|| json!({}))).await?,
         "url" => json!(page.url().await?),
         "cookies" => json!(page.cookies().await?),

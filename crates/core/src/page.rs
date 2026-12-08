@@ -87,6 +87,8 @@ pub struct Page {
     url: Arc<Mutex<String>>,
     origins: Arc<Mutex<HashSet<String>>>,
     frozen: AtomicBool,
+    /// The JavaScript dialog (alert, confirm, prompt) open on the page, as Chrome announced it.
+    dialog: watch::Receiver<Option<Value>>,
     listener: JoinHandle<()>,
     timeout_ms: u64,
 }
@@ -107,12 +109,14 @@ impl Page {
         let session_id: Arc<str> = attached["sessionId"].as_str().context("no sessionId")?.into();
 
         let (state, load) = watch::channel(LoadState::default());
+        let (dialog_state, dialog) = watch::channel(None);
         let (url, origins) = (Arc::default(), Arc::default());
         let listener = tokio::spawn(track_loads(
             connection.events(),
             session_id.clone(),
             target_id.clone(),
             state,
+            dialog_state,
             Arc::clone(&url),
             Arc::clone(&origins),
         ));
@@ -135,6 +139,7 @@ impl Page {
             url,
             origins,
             frozen: AtomicBool::new(false),
+            dialog,
             listener,
             timeout_ms: 5_000,
         })
@@ -182,11 +187,17 @@ impl Page {
         let mut events = self.connection.events();
         let before = self.load.borrow().loads;
 
-        tokio::try_join!(
-            self.call("Input.dispatchMouseEvent", moved),
-            self.call("Input.dispatchMouseEvent", pressed),
-            self.call("Input.dispatchMouseEvent", released),
-        )?;
+        let input = async {
+            tokio::try_join!(
+                self.call("Input.dispatchMouseEvent", moved),
+                self.call("Input.dispatchMouseEvent", pressed),
+                self.call("Input.dispatchMouseEvent", released),
+            )
+        };
+
+        if self.unless_dialog(input).await?.is_none() {
+            return Ok(());
+        }
 
         self.follow_navigation(&mut events, before, || format!("clicking {selector}")).await
     }
@@ -201,7 +212,10 @@ impl Page {
         let before = self.load.borrow().loads;
 
         let replies: Vec<_> = keys::events(sequence).into_iter().map(|event| self.send("Input.dispatchKeyEvent", event)).collect();
-        futures_util::future::try_join_all(replies).await?;
+
+        if self.unless_dialog(futures_util::future::try_join_all(replies)).await?.is_none() {
+            return Ok(());
+        }
 
         self.follow_navigation(&mut events, before, || format!("typing into {selector}")).await
     }
@@ -215,7 +229,9 @@ impl Page {
     ) -> Result<()> {
         // A form submits one task after the input that triggered it. A round trip through the
         // renderer's main thread runs that task, so its navigation request is buffered by now.
-        self.call("Runtime.evaluate", json!({ "expression": "0" })).await?;
+        if self.unless_dialog(self.call("Runtime.evaluate", json!({ "expression": "0" }))).await?.is_none() {
+            return Ok(());
+        }
 
         if self.requested_navigation(events) {
             let mut load = self.load.clone();
@@ -346,6 +362,38 @@ impl Page {
         }
     }
 
+    /// The open JavaScript dialog: its type, message and default prompt text, or None.
+    pub fn dialog(&self) -> Option<Value> {
+        self.dialog.borrow().clone()
+    }
+
+    /// Accepts or dismisses the open dialog, answering a prompt with the given text.
+    pub async fn handle_dialog(&self, accept: bool, prompt_text: Option<&str>) -> Result<()> {
+        let mut params = json!({ "accept": accept });
+
+        if let Some(text) = prompt_text {
+            params["promptText"] = json!(text);
+        }
+
+        self.call("Page.handleJavaScriptDialog", params).await?;
+
+        let mut dialog = self.dialog.clone();
+        timeout(self.timeout(), dialog.wait_for(Option::is_none)).await.context("timed out waiting for the dialog to close")??;
+
+        Ok(())
+    }
+
+    /// Runs the future unless a dialog opens first, which blocks the page and every reply with
+    /// it. Returns None when a dialog opened: the input was delivered, and the test handles it.
+    async fn unless_dialog<T>(&self, future: impl Future<Output = Result<T>>) -> Result<Option<T>> {
+        let mut dialog = self.dialog.clone();
+
+        tokio::select! {
+            result = future => result.map(Some),
+            _ = dialog.wait_for(Option::is_some) => Ok(None),
+        }
+    }
+
     /// Sends any CDP command to the page's session, for features the driver has no command for yet.
     pub async fn cdp(&self, method: &str, params: Value) -> Result<Value> {
         self.call(method, params).await
@@ -390,6 +438,10 @@ impl Page {
     /// cost a renderer swap each way, and the cookies and storage of every origin it visited are
     /// cleared. Its renderer process and HTTP cache stay warm.
     pub(crate) async fn reset(&self) -> Result<()> {
+        if self.dialog().is_some() {
+            self.handle_dialog(false, None).await?;
+        }
+
         tokio::try_join!(
             self.call("Emulation.setScriptExecutionDisabled", json!({ "value": true })),
             self.call("Page.stopLoading", json!({})),
@@ -460,6 +512,7 @@ async fn track_loads(
     session_id: Arc<str>,
     main_frame_id: String,
     state: watch::Sender<LoadState>,
+    dialog: watch::Sender<Option<Value>>,
     url: Arc<Mutex<String>>,
     origins: Arc<Mutex<HashSet<String>>>,
 ) {
@@ -492,6 +545,12 @@ async fn track_loads(
             "Page.navigatedWithinDocument" if event.params["frameId"] == main_frame_id.as_str() => {
                 *url.lock().unwrap() = event.params["url"].as_str().unwrap_or_default().to_owned();
                 state.send_modify(|state| state.within_document += 1);
+            }
+            "Page.javascriptDialogOpening" => {
+                dialog.send_replace(Some(event.params.clone()));
+            }
+            "Page.javascriptDialogClosed" => {
+                dialog.send_replace(None);
             }
             "Page.loadEventFired" => state.send_modify(|state| {
                 state.loads += 1;
