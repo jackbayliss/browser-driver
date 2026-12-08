@@ -2,10 +2,11 @@
 
 namespace BrowserDriver\Dusk;
 
-use BadMethodCallException;
 use BrowserDriver\DriverException;
 use BrowserDriver\Dusk\Remote\RemoteDriver;
 use BrowserDriver\Page as DriverPage;
+use Facebook\WebDriver\Exception\TimeoutException;
+use Illuminate\Support\Arr;
 use Illuminate\Support\Str;
 use Laravel\Dusk\Browser as DuskBrowser;
 use Closure;
@@ -28,6 +29,16 @@ class Browser extends DuskBrowser
      * @var int
      */
     public static $assertionWaitSeconds = 0;
+
+    /**
+     * Whether the page has been handed back to the pool.
+     */
+    protected bool $released = false;
+
+    /**
+     * The viewport size resize() set, if any.
+     */
+    protected ?array $resized = null;
 
     /**
      * Create a new browser instance.
@@ -60,7 +71,7 @@ class Browser extends DuskBrowser
 
     public function keys($selector, ...$keys)
     {
-        $this->driverPage->keys($this->format($selector), $keys);
+        $this->driverPage->keys($this->format($selector), $this->parseKeys($keys));
 
         return $this;
     }
@@ -109,7 +120,7 @@ class Browser extends DuskBrowser
     public function click($selector = null)
     {
         if ($selector === null) {
-            throw new BadMethodCallException('click() needs a selector on the browser driver.');
+            return $this->mouseButton('mousePressed')->mouseButton('mouseReleased');
         }
 
         $this->driverPage->click($this->format($selector));
@@ -124,53 +135,37 @@ class Browser extends DuskBrowser
         return $this;
     }
 
-    public function pressAndWaitFor($button, $seconds = 5)
-    {
-        return $this->press($button);
-    }
-
     public function clickLink($link, $element = 'a')
     {
+        if ($element !== 'a') {
+            return parent::clickLink($link, $element);
+        }
+
         $this->driverPage->click($this->lookup('link', $link));
 
         return $this;
     }
 
+    /**
+     * Clear the field, then type into it key by key, as WebDriver's sendKeys() does.
+     */
     public function type($field, $value)
     {
-        $this->driverPage->fill($this->field($field), (string) $value);
+        $field = $this->field($field);
 
-        return $this;
-    }
+        $this->driverPage->fill($field, '');
 
-    public function typeSlowly($field, $value, $pause = 100)
-    {
-        return $this->type($field, $value);
+        return $this->typeInto($field, (string) $value);
     }
 
     public function append($field, $value)
     {
-        $field = $this->field($field);
-
-        $this->driverPage->fill($field, $this->driverPage->run('value', [$field]).$value);
-
-        return $this;
+        return $this->typeInto($this->field($field), (string) $value);
     }
 
     public function clear($field)
     {
         $this->driverPage->fill($this->field($field), '');
-
-        return $this;
-    }
-
-    public function select($field, $value = null)
-    {
-        if ($value === null) {
-            throw new BadMethodCallException('select() needs a value on the browser driver.');
-        }
-
-        $this->driverPage->run('select', [$this->field($field), (string) $value], readOnly: false);
 
         return $this;
     }
@@ -190,34 +185,6 @@ class Browser extends DuskBrowser
         return $this->toggle($this->checkable($field, $value, 'radio'), true);
     }
 
-    public function value($selector, $value = null)
-    {
-        if (func_num_args() === 1) {
-            return $this->driverPage->run('value', [$this->format($selector)]);
-        }
-
-        $this->driverPage->run('setValue', [$this->format($selector), (string) $value], readOnly: false);
-
-        return $this;
-    }
-
-    public function text($selector)
-    {
-        return $this->driverPage->run('read', [$this->format($selector)]);
-    }
-
-    public function attribute($selector, $attribute)
-    {
-        return $this->driverPage->run('attribute', [$this->format($selector), $attribute]);
-    }
-
-    public function script($scripts)
-    {
-        return collect((array) $scripts)
-            ->map(fn (string $script) => $this->driverPage->evaluate("(() => { {$script} })()"))
-            ->all();
-    }
-
     public function pause($milliseconds)
     {
         usleep($milliseconds * 1000);
@@ -227,37 +194,40 @@ class Browser extends DuskBrowser
 
     public function waitFor($selector, $seconds = null)
     {
-        return $this->waiting($seconds, fn () => $this->driverPage->run('visible', [$this->format($selector)]));
+        return $this->waiting($seconds, fn () => $this->driverPage->run('visible', [$this->format($selector)]),
+            $this->formatTimeOutMessage('Waited %s seconds for selector', $selector));
     }
 
     public function waitUntilMissing($selector, $seconds = null)
     {
-        return $this->waiting($seconds, fn () => $this->driverPage->run('gone', [$this->format($selector)]));
+        return $this->waiting($seconds, fn () => $this->driverPage->run('gone', [$this->format($selector)]),
+            $this->formatTimeOutMessage('Waited %s seconds for removal of selector', $selector));
     }
 
     public function waitForText($text, $seconds = null, $ignoreCase = false)
     {
-        return $this->waitForTextIn('', $text, $seconds, $ignoreCase);
+        $text = Arr::wrap($text);
+
+        return $this->waiting($seconds, fn () => $this->driverPage->run('sees', [$this->format('') ?: 'body', $text, (bool) $ignoreCase]),
+            $this->formatTimeOutMessage('Waited %s seconds for text', implode("', '", $text)));
     }
 
     public function waitForTextIn($selector, $text, $seconds = null, $ignoreCase = false)
     {
-        return $this->waiting($seconds, fn () => $this->driverPage->run('sees', [$this->format($selector) ?: 'body', $text, (bool) $ignoreCase]));
+        return $this->waiting($seconds, fn () => $this->driverPage->run('sees', [$this->format($selector) ?: 'body', $text, (bool) $ignoreCase]),
+            'Waited %s seconds for text "'.$this->escapePercentCharacters($text).'" in selector '.$selector);
     }
 
     public function waitForLink($link, $seconds = null)
     {
-        return $this->waiting($seconds, fn () => $this->driverPage->run('present', [$this->lookup('link', $link)]));
-    }
-
-    public function waitForLocation($path, $seconds = null)
-    {
-        return $this->waiting($seconds, fn () => $this->driverPage->run('pathIs', [$path]));
+        return $this->waiting($seconds, fn () => $this->driverPage->run('visible', [$this->lookup('link', $link)]),
+            $this->formatTimeOutMessage('Waited %s seconds for link', $link));
     }
 
     public function waitUntil($script, $seconds = null, $message = null)
     {
-        return $this->waiting($seconds, fn () => $this->driverPage->run('waitScript', [$script]));
+        return $this->waiting($seconds, fn () => $this->driverPage->run('waitScript', [$script]),
+            $message ?? 'Waited %s seconds for callback.');
     }
 
     public function assertSee($text, $ignoreCase = false)
@@ -292,33 +262,12 @@ class Browser extends DuskBrowser
 
     public function assertSeeLink($link)
     {
-        return $this->asserting(fn () => $this->driverPage->run('present', [$this->lookup('link', $link)]), "Did not see expected link [{$link}].");
+        return $this->asserting(fn () => $this->driverPage->run('visible', [$this->lookup('link', $link)]), "Did not see expected link [{$link}].");
     }
 
     public function assertPathIs($path)
     {
         return $this->asserting(fn () => $this->driverPage->run('pathIs', [$path]), "Actual path does not equal expected path [{$path}].");
-    }
-
-    public function assertUrlIs($url)
-    {
-        PHPUnit::assertSame($url, Str::before($this->driverPage->url(), '?'), "Actual URL does not equal expected URL [{$url}].");
-
-        return $this;
-    }
-
-    public function assertTitle($title)
-    {
-        PHPUnit::assertSame($title, $this->driverPage->evaluate('document.title'), "Expected title [{$title}] does not equal actual title.");
-
-        return $this;
-    }
-
-    public function assertTitleContains($title)
-    {
-        PHPUnit::assertStringContainsString($title, $this->driverPage->evaluate('document.title'), "Did not see expected value [{$title}] within title.");
-
-        return $this;
     }
 
     public function assertPresent($selector)
@@ -368,11 +317,6 @@ class Browser extends DuskBrowser
             fn () => $this->driverPage->run('inputValue', [$target, (string) $value]),
             "Did not see expected value [{$value}] within element [{$target}].",
         );
-    }
-
-    public function assertSelected($field, $value)
-    {
-        return $this->assertInputValue($field, $value);
     }
 
     public function assertRadioSelected($field, $value)
@@ -496,24 +440,6 @@ class Browser extends DuskBrowser
         return $this->glide($fromX + $x, $fromY + $y)->mouseButton('mouseReleased');
     }
 
-    public function screenshot($name)
-    {
-        $this->driverPage->screenshot(rtrim(static::$storeScreenshotsAt, '/\\').DIRECTORY_SEPARATOR.$name.'.png');
-
-        return $this;
-    }
-
-    public function storeSource($name)
-    {
-        $source = $this->driverPage->evaluate('document.documentElement.outerHTML');
-
-        if (! empty($source) && is_dir(static::$storeSourceAt)) {
-            file_put_contents(rtrim(static::$storeSourceAt, '/\\').DIRECTORY_SEPARATOR.$name.'.txt', $source);
-        }
-
-        return $this;
-    }
-
     public function storeConsoleLog($name)
     {
         return $this;
@@ -521,21 +447,39 @@ class Browser extends DuskBrowser
 
     public function resize($width, $height)
     {
+        $this->driverPage->cdp('Emulation.setDeviceMetricsOverride', [
+            'width' => (int) $width, 'height' => (int) $height, 'deviceScaleFactor' => 0, 'mobile' => false,
+        ]);
+
+        $this->resized = [(int) $width, (int) $height];
+
         return $this;
     }
 
+    /**
+     * Back to the full window: the size a resize() set is dropped, and the page has laid out
+     * at full size by the time this returns.
+     */
     public function maximize()
     {
-        return $this;
-    }
+        if ($this->resized) {
+            [$width, $height] = $this->resized;
 
-    public function fitContent()
-    {
-        return $this;
-    }
+            $this->driverPage->cdp('Emulation.clearDeviceMetricsOverride');
 
-    public function disableFitOnFailure()
-    {
+            // The size drops a frame or so later; wait for it rather than for a resize event,
+            // which resize() may already have queued.
+            $this->driverPage->evaluate("new Promise((resolve) => {
+                const started = performance.now();
+                const check = () => innerWidth !== {$width} || innerHeight !== {$height} || performance.now() - started > 1000
+                    ? resolve()
+                    : setTimeout(check, 5);
+                check();
+            })");
+
+            $this->resized = null;
+        }
+
         return $this;
     }
 
@@ -544,7 +488,10 @@ class Browser extends DuskBrowser
      */
     public function quit()
     {
-        $this->driverPage->release();
+        if (! $this->released) {
+            $this->released = true;
+            $this->driverPage->release();
+        }
     }
 
     /**
@@ -679,15 +626,36 @@ class Browser extends DuskBrowser
     /**
      * Run a wait, holding out for the given seconds rather than the page's default.
      */
-    protected function waiting(?int $seconds, callable $wait): static
+    protected function waiting(?int $seconds, callable $wait, ?string $message = null): static
     {
+        $seconds ??= static::$waitSeconds;
         $default = $this->driverPage->timeout;
-        $this->driverPage->timeout = ($seconds ?? static::$waitSeconds) * 1000;
+        $this->driverPage->timeout = $seconds * 1000;
 
         try {
             $wait();
+        } catch (DriverException $e) {
+            // A wait that runs out fails as Dusk's do, with its message.
+            if ($message === null || ! str_contains($e->getMessage(), 'Timed out')) {
+                throw $e;
+            }
+
+            throw new TimeoutException(sprintf($message, $seconds)."\n".$e->getMessage());
         } finally {
             $this->driverPage->timeout = $default;
+        }
+
+        return $this;
+    }
+
+    /**
+     * Type key by key into a field that's already resolved, one character at a time, so text
+     * like "{enter}" is typed as it reads rather than pressed as a key.
+     */
+    protected function typeInto(string $field, string $value): static
+    {
+        if ($value !== '') {
+            $this->driverPage->keys($field, mb_str_split($value));
         }
 
         return $this;

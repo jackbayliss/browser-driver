@@ -35,6 +35,19 @@ class RemoteElement extends RemoteWebElement
 
     public function click()
     {
+        // An option is chosen, not clicked: its box is empty while the list is closed, so
+        // ChromeDriver selects it and fires the select's events, and so does this.
+        if ($this->js('el instanceof HTMLOptionElement')) {
+            $this->js('(() => {
+                const select = el.closest("select");
+                el.selected = select?.multiple ? !el.selected : true;
+                select?.dispatchEvent(new Event("input", { bubbles: true }));
+                select?.dispatchEvent(new Event("change", { bubbles: true }));
+            })()');
+
+            return $this;
+        }
+
         $this->driver->call(fn () => $this->driver->page->click($this->selector()));
 
         return $this;
