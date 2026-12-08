@@ -132,6 +132,10 @@ class Driver
             }
         }
 
+        foreach ($options['chromeArguments'] ?? [] as $argument) {
+            array_push($command, '--chrome-arg', $argument);
+        }
+
         $log = sys_get_temp_dir().DIRECTORY_SEPARATOR.'browser-driver.log';
 
         $this->process = proc_open($command, [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['file', $log, 'a']], $pipes);
@@ -191,6 +195,7 @@ class Driver
             'animationSpeed' => $env('BROWSER_DRIVER_ANIMATION_SPEED'),
             'window' => $env('BROWSER_DRIVER_WINDOW'),
             'chrome' => $env('BROWSER_DRIVER_CHROME'),
+            'chromeArguments' => preg_split('/\s+/', trim((string) $env('BROWSER_DRIVER_CHROME_ARGS')), -1, PREG_SPLIT_NO_EMPTY),
         ], fn ($value) => $value !== null && $value !== false);
     }
 
