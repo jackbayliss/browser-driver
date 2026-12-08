@@ -1,0 +1,8 @@
+//! A fast browser driver: CDP straight to Chrome, with waits and checks running inside the page.
+
+mod browser;
+mod connection;
+mod page;
+
+pub use browser::{Browser, LaunchOptions};
+pub use page::{Page, Step};
