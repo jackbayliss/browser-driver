@@ -3,42 +3,31 @@
 namespace BrowserDriver\Dusk;
 
 use BrowserDriver\Driver;
-use Closure;
-use ReflectionFunction;
-use Throwable;
+use BrowserDriver\Page;
 
 /**
- * Runs a Dusk test case's browse() calls on the driver instead of WebDriver.
+ * Runs a Dusk test case's browsers on the driver instead of WebDriver.
  *
- * Every browse() call gets fresh pages: isolated contexts, recycled from a warm pool, so no cookies
- * or storage carry over from the previous test. Set BROWSER_DRIVER=webdriver to fall back to Dusk's
- * own WebDriver browsers.
+ * Dusk's own browse() still runs the show, so browsers live exactly as long as they do in Dusk:
+ * the first one is kept across browse() calls and tests until the test class finishes, keeping
+ * its cookies and login, and extra ones close after each browse(). Each browser is a page from a
+ * warm pool, wiped clean when it's handed back. Set BROWSER_DRIVER=webdriver to fall back to
+ * Dusk's own WebDriver browsers.
  */
 trait UsesBrowserDriver
 {
-    public function browse(Closure $callback)
+    protected function createWebDriver()
     {
         if (static::usingWebDriver()) {
-            return parent::browse($callback);
+            return parent::createWebDriver();
         }
 
-        $driver = Driver::instance();
-        $count = max(1, (new ReflectionFunction($callback))->getNumberOfParameters());
+        return Driver::instance()->newPage(Browser::$waitSeconds * 1000);
+    }
 
-        $browsers = collect(range(1, $count))->map(
-            fn () => new Browser($driver->newPage(Browser::$waitSeconds * 1000))
-        );
-
-        try {
-            $callback(...$browsers->all());
-        } catch (Throwable $e) {
-            $this->captureFailuresFor($browsers);
-            $this->storeSourceLogsFor($browsers);
-
-            throw $e;
-        } finally {
-            $browsers->each(fn (Browser $browser) => $browser->driverPage->release());
-        }
+    protected function newBrowser($driver)
+    {
+        return $driver instanceof Page ? new Browser($driver) : parent::newBrowser($driver);
     }
 
     /**

@@ -539,9 +539,12 @@ class Browser extends DuskBrowser
         return $this;
     }
 
+    /**
+     * Hand the page back to the pool, wiped clean for the next browser.
+     */
     public function quit()
     {
-        //
+        $this->driverPage->release();
     }
 
     /**
