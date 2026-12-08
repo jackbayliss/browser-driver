@@ -346,6 +346,11 @@ impl Page {
         }
     }
 
+    /// Sends any CDP command to the page's session, for features the driver has no command for yet.
+    pub async fn cdp(&self, method: &str, params: Value) -> Result<Value> {
+        self.call(method, params).await
+    }
+
     /// A PNG of the viewport.
     pub async fn screenshot(&self) -> Result<Vec<u8>> {
         use base64::Engine as _;

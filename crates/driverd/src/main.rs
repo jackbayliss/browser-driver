@@ -153,6 +153,7 @@ async fn handle(browser: &Browser, pages: &mut HashMap<String, Page>, next_page:
             page.batch(&steps).await.map(|_| Value::Null)?
         }
         "evaluate" => page.evaluate(string("expression")?).await?,
+        "cdp" => page.cdp(string("method")?, request.get("params").cloned().unwrap_or_else(|| json!({}))).await?,
         "url" => json!(page.url().await?),
         "cookies" => json!(page.cookies().await?),
         "screenshot" => {

@@ -10,6 +10,31 @@
 
     const SCOPE = ' >>> ';
 
+    // Elements handed out to clients by number, for WebDriver-style element references. A handle
+    // goes stale when its element leaves the document, and every handle goes with a navigation.
+    const handles = new Map();
+    const handleIds = new WeakMap();
+    let nextHandle = 1;
+
+    const remember = (el) => {
+        if (!handleIds.has(el)) {
+            handleIds.set(el, nextHandle);
+            handles.set(nextHandle++, el);
+        }
+
+        return handleIds.get(el);
+    };
+
+    const element = (id) => {
+        const el = handles.get(Number(id));
+
+        if (!el || !el.isConnected) {
+            throw new Error(`stale element reference: element ${id} is no longer in the document`);
+        }
+
+        return el;
+    };
+
     const tryQuery = (root, selector) => {
         try {
             return root.querySelector(selector);
@@ -42,6 +67,7 @@
     };
 
     const find = (root, selector) => {
+        if (selector.startsWith('handle=')) return handles.get(Number(selector.slice(7)))?.isConnected ? handles.get(Number(selector.slice(7))) : null;
         if (selector.startsWith('button=')) return findButton(root, selector.slice(7));
         if (selector.startsWith('link=')) return findLink(root, selector.slice(5));
         if (selector.startsWith('field=')) return findField(root, selector.slice(6));
@@ -224,6 +250,38 @@
 
             return { x, y };
         },
+
+        // Finds elements the way WebDriver's locator strategies do, optionally inside another
+        // handed-out element, and returns their handles.
+        locate(using, value, parent) {
+            const root = parent ? element(parent) : document;
+            const links = () => [...root.querySelectorAll('a')];
+            let found;
+
+            switch (using) {
+                case 'xpath': {
+                    const result = document.evaluate(value, root, null, XPathResult.ORDERED_NODE_SNAPSHOT_TYPE, null);
+                    found = Array.from({ length: result.snapshotLength }, (_, i) => result.snapshotItem(i));
+                    break;
+                }
+                case 'id': found = [...root.querySelectorAll(`#${CSS.escape(value)}`)]; break;
+                case 'name': found = [...root.querySelectorAll(`[name="${CSS.escape(value)}"]`)]; break;
+                case 'class name': found = [...root.querySelectorAll(`.${CSS.escape(value)}`)]; break;
+                case 'link text': found = links().filter((a) => textOf(a) === value); break;
+                case 'partial link text': found = links().filter((a) => textOf(a).includes(value)); break;
+                default: found = [...root.querySelectorAll(value)];
+            }
+
+            return found.filter((node) => node instanceof Element).map(remember);
+        },
+
+        handleOf(selector) {
+            const el = selector === null ? document.activeElement : $(selector);
+
+            return el ? remember(el) : null;
+        },
+
+        el: element,
 
         async focus(selector, timeout) {
             focusAndSelect(await until(() => editable(selector), timeout, () => `${selector} is not editable`));

@@ -56,6 +56,14 @@ class Page
     }
 
     /**
+     * Send a raw Chrome DevTools Protocol command to this page's session.
+     */
+    public function cdp(string $method, array $params = []): mixed
+    {
+        return $this->driver->send('cdp', ['page' => $this->id, 'method' => $method, 'params' => (object) $params]);
+    }
+
+    /**
      * Type into the element with trusted key events: text, "{enter}"-style named keys, and
      * arrays as chords, such as ['{shift}', 'taylor'].
      */
