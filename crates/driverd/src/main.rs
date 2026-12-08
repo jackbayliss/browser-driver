@@ -139,6 +139,10 @@ async fn handle(browser: &Browser, pages: &mut HashMap<String, Page>, next_page:
         "forward" => page.forward().await.map(|_| Value::Null)?,
         "click" => page.click(string("selector")?).await.map(|_| Value::Null)?,
         "fill" => page.fill(string("selector")?, string("text")?).await.map(|_| Value::Null)?,
+        "keys" => {
+            let keys: Vec<driver_core::Keys> = serde_json::from_value(request.get("keys").cloned().unwrap_or_default())?;
+            page.keys(string("selector")?, &keys).await.map(|_| Value::Null)?
+        }
         "run" => {
             let args = request.get("args").cloned().unwrap_or_else(|| json!([]));
             let read_only = request.get("readOnly").and_then(Value::as_bool).unwrap_or(true);

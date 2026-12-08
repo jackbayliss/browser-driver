@@ -93,6 +93,12 @@ impl Connection {
     }
 
     pub async fn call(&self, session_id: Option<&str>, method: &str, params: Value) -> Result<Value> {
+        self.send(session_id, method, params).await
+    }
+
+    /// Queues the command at once and returns its reply, so commands sent one after another
+    /// reach Chrome in that order however their replies are awaited.
+    pub fn send(&self, session_id: Option<&str>, method: &str, params: Value) -> impl Future<Output = Result<Value>> + use<> {
         let id = self.inner.next_id.fetch_add(1, Ordering::Relaxed);
         let (sender, reply) = oneshot::channel();
         self.inner.pending.lock().unwrap().insert(id, sender);
@@ -103,15 +109,17 @@ impl Connection {
             message["sessionId"] = json!(session_id);
         }
 
-        self.inner
-            .outgoing
-            .send(Message::Text(message.to_string().into()))
-            .map_err(|_| anyhow!("connection closed"))?;
+        let sent = self.inner.outgoing.send(Message::Text(message.to_string().into()));
+        let method = method.to_owned();
 
-        match reply.await {
-            Ok(Ok(result)) => Ok(result),
-            Ok(Err(error)) => Err(anyhow!("{method}: {error}")),
-            Err(_) => Err(anyhow!("{method}: connection closed")),
+        async move {
+            sent.map_err(|_| anyhow!("connection closed"))?;
+
+            match reply.await {
+                Ok(Ok(result)) => Ok(result),
+                Ok(Err(error)) => Err(anyhow!("{method}: {error}")),
+                Err(_) => Err(anyhow!("{method}: connection closed")),
+            }
         }
     }
 

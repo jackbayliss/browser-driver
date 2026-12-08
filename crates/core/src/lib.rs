@@ -2,7 +2,9 @@
 
 mod browser;
 mod connection;
+mod keys;
 mod page;
 
 pub use browser::{Browser, LaunchOptions};
+pub use keys::Keys;
 pub use page::{Page, Step};

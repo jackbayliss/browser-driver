@@ -11,6 +11,7 @@ use tokio::task::JoinHandle;
 use tokio::time::timeout;
 
 use crate::connection::Connection;
+use crate::keys::{self, Keys};
 
 const RUNTIME: &str = include_str!("../../../runtime/runtime.js");
 
@@ -187,12 +188,41 @@ impl Page {
             self.call("Input.dispatchMouseEvent", released),
         )?;
 
-        if self.requested_navigation(&mut events) {
+        self.follow_navigation(&mut events, before, || format!("clicking {selector}")).await
+    }
+
+    /// Types the sequence into the element with trusted key events, all sent in one burst. Text,
+    /// "{enter}"-style named keys and chords, as Dusk's keys() takes them. If a key submits a form,
+    /// waits for the new page to load.
+    pub async fn keys(&self, selector: &str, sequence: &[Keys]) -> Result<()> {
+        self.run("focusEnd", json!([selector, self.timeout_ms]), true).await?;
+
+        let mut events = self.connection.events();
+        let before = self.load.borrow().loads;
+
+        let replies: Vec<_> = keys::events(sequence).into_iter().map(|event| self.send("Input.dispatchKeyEvent", event)).collect();
+        futures_util::future::try_join_all(replies).await?;
+
+        self.follow_navigation(&mut events, before, || format!("typing into {selector}")).await
+    }
+
+    /// If input asked the page to navigate to another document, waits for that document to load.
+    async fn follow_navigation(
+        &self,
+        events: &mut broadcast::Receiver<crate::connection::Event>,
+        before: u64,
+        action: impl FnOnce() -> String,
+    ) -> Result<()> {
+        // A form submits one task after the input that triggered it. A round trip through the
+        // renderer's main thread runs that task, so its navigation request is buffered by now.
+        self.call("Runtime.evaluate", json!({ "expression": "0" })).await?;
+
+        if self.requested_navigation(events) {
             let mut load = self.load.clone();
 
             timeout(self.timeout(), load.wait_for(|state| state.loads > before && !state.loading))
                 .await
-                .with_context(|| format!("timed out waiting for the page to load after clicking {selector}"))??;
+                .with_context(|| format!("timed out waiting for the page to load after {}", action()))??;
         }
 
         Ok(())
@@ -251,7 +281,14 @@ impl Page {
                         && event.session_id.as_deref() == Some(&*self.session_id)
                         && event.params["frameId"] == self.main_frame_id.as_str();
 
-                    if requested && document(event.params["url"].as_str().unwrap_or_default()) != current {
+                    // Everything but a jump to a fragment of this same document loads a new one,
+                    // including a form posted back to its own URL.
+                    let url = event.params["url"].as_str().unwrap_or_default();
+                    let fragment_jump = url.contains('#')
+                        && document(url) == current
+                        && !event.params["reason"].as_str().unwrap_or_default().starts_with("formSubmission");
+
+                    if requested && !fragment_jump {
                         return true;
                     }
                 }
@@ -401,6 +438,10 @@ impl Page {
 
     async fn call(&self, method: &str, params: Value) -> Result<Value> {
         self.connection.call(Some(&self.session_id), method, params).await
+    }
+
+    fn send(&self, method: &str, params: Value) -> impl Future<Output = Result<Value>> + use<> {
+        self.connection.send(Some(&self.session_id), method, params)
     }
 
     fn timeout(&self) -> Duration {

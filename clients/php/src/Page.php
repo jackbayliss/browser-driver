@@ -56,6 +56,15 @@ class Page
     }
 
     /**
+     * Type into the element with trusted key events: text, "{enter}"-style named keys, and
+     * arrays as chords, such as ['{shift}', 'taylor'].
+     */
+    public function keys(string $selector, array $keys): static
+    {
+        return $this->tap('keys', ['selector' => $selector, 'keys' => array_values($keys)]);
+    }
+
+    /**
      * Wait until the element's text is exactly the given text.
      */
     public function expectText(string $selector, string $text): static
