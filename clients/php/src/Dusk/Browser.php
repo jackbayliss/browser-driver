@@ -4,6 +4,7 @@ namespace BrowserDriver\Dusk;
 
 use BadMethodCallException;
 use BrowserDriver\DriverException;
+use BrowserDriver\Dusk\Remote\RemoteDriver;
 use BrowserDriver\Page as DriverPage;
 use Illuminate\Support\Str;
 use Laravel\Dusk\Browser as DuskBrowser;
@@ -15,9 +16,9 @@ use PHPUnit\Framework\Assert as PHPUnit;
 
 /**
  * A Dusk browser running on the driver. It extends Dusk's own Browser, so tests that type-hint
- * Laravel\Dusk\Browser, Dusk pages and macros keep working. Waits and assertions run inside the
- * page and pass the moment their condition holds; assertions retry until it does, up to the
- * browser's wait time.
+ * Laravel\Dusk\Browser, Dusk pages and macros keep working. The common methods run inside the
+ * page: waits pass the moment their condition holds, and assertions check once, as Dusk's do.
+ * Everything else is Dusk's own code, talking to a WebDriver stand-in (Remote\RemoteDriver).
  */
 class Browser extends DuskBrowser
 {
@@ -33,7 +34,9 @@ class Browser extends DuskBrowser
      */
     public function __construct(public DriverPage $driverPage, $resolver = null)
     {
-        parent::__construct(null, $resolver);
+        $driver = new RemoteDriver($driverPage);
+
+        parent::__construct($driver, $resolver ?? new ElementResolver($driver));
     }
 
     public function with($selector, Closure $callback)
@@ -453,7 +456,7 @@ class Browser extends DuskBrowser
      */
     protected function scoped(string $prefix, $selector): static
     {
-        $browser = new static($this->driverPage, new ElementResolver(null, $prefix));
+        $browser = new static($this->driverPage, new ElementResolver($this->driver, $prefix));
 
         if ($this->page) {
             $browser->onWithoutAssert($this->page);
