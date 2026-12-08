@@ -134,6 +134,8 @@
     // Rendered text, as a user (and WebDriver) sees it: hidden elements and script contents left out.
     const textOf = (el) => (el.innerText ?? el.textContent ?? '').replace(/\s+/g, ' ').trim();
 
+    const contains = (text, part, ignoreCase) => ignoreCase ? text.toLowerCase().includes(part.toLowerCase()) : text.includes(part);
+
     const found = (selector, timeout) => until(() => $(selector), timeout, () => `${selector} was not found`);
 
     const isVisible = (el) => {
@@ -229,16 +231,20 @@
             return true;
         },
 
-        // Focuses with the caret after the existing text, where WebDriver types keys.
+        // Focuses the element for keys() as WebDriver does: an element that isn't focused yet gets
+        // focus with the caret after its text; one that is keeps its caret where it is.
         async focusEnd(selector, timeout) {
-            const el = await until(() => editable(selector), timeout, () => `${selector} is not editable`);
-            el.focus();
+            const el = await found(selector, timeout);
 
-            if (typeof el.setSelectionRange === 'function' && typeof el.value === 'string') {
-                try {
-                    el.setSelectionRange(el.value.length, el.value.length);
-                } catch {
-                    // Inputs like type=email don't support selection ranges.
+            if (document.activeElement !== el) {
+                el.focus();
+
+                if (typeof el.value === 'string' && typeof el.setSelectionRange === 'function') {
+                    try {
+                        el.setSelectionRange(el.value.length, el.value.length);
+                    } catch {
+                        // Inputs like type=email don't support selection ranges.
+                    }
                 }
             }
 
@@ -269,11 +275,27 @@
             return true;
         },
 
-        async noText(selector, unexpected, timeout) {
+        async sees(selector, expected, ignoreCase, timeout) {
+            const has = (el) => contains(textOf(el), expected, ignoreCase);
+
             await until(() => {
                 const el = $(selector);
 
-                return !el || !textOf(el).includes(unexpected);
+                return el && has(el);
+            }, timeout, () => {
+                const el = $(selector);
+
+                return el ? `${selector} has text "${textOf(el)}", expected "${expected}"` : `${selector} was not found`;
+            });
+
+            return true;
+        },
+
+        async noText(selector, unexpected, ignoreCase, timeout) {
+            await until(() => {
+                const el = $(selector);
+
+                return !el || !contains(textOf(el), unexpected, ignoreCase);
             }, timeout, () => `${selector} still contains "${unexpected}"`);
 
             return true;
