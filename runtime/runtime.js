@@ -84,6 +84,11 @@
         for (const part of parts) {
             root = find(root, part);
 
+            // A scope that lands on a same-origin frame carries on inside its document.
+            if (root instanceof HTMLIFrameElement || root instanceof HTMLFrameElement) {
+                root = root.contentDocument;
+            }
+
             if (!root) {
                 return { root: null, target };
             }
@@ -186,18 +191,32 @@
             return null;
         }
 
+        const view = el.ownerDocument.defaultView;
         let rect = el.getBoundingClientRect();
 
-        if (rect.top < 0 || rect.left < 0 || rect.bottom > innerHeight || rect.right > innerWidth) {
+        if (rect.top < 0 || rect.left < 0 || rect.bottom > view.innerHeight || rect.right > view.innerWidth) {
             el.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
             rect = el.getBoundingClientRect();
         }
 
         const x = rect.left + rect.width / 2;
         const y = rect.top + rect.height / 2;
-        const hit = document.elementFromPoint(x, y);
+        const hit = el.ownerDocument.elementFromPoint(x, y);
 
-        return hit && (hit === el || el.contains(hit)) ? { el, x, y } : null;
+        if (!hit || (hit !== el && !el.contains(hit))) {
+            return null;
+        }
+
+        // Inside frames, the point moves by each frame's content box to reach the top viewport.
+        let [left, top] = [x, y];
+
+        for (let frame = view.frameElement; frame; frame = frame.ownerDocument.defaultView.frameElement) {
+            const box = frame.getBoundingClientRect();
+            left += box.left + frame.clientLeft;
+            top += box.top + frame.clientTop;
+        }
+
+        return { el, x: left, y: top };
     };
 
     const editable = (selector) => {
@@ -269,7 +288,7 @@
                 case 'class name': found = [...root.querySelectorAll(`.${CSS.escape(value)}`)]; break;
                 case 'link text': found = links().filter((a) => textOf(a) === value); break;
                 case 'partial link text': found = links().filter((a) => textOf(a).includes(value)); break;
-                default: found = [...root.querySelectorAll(value)];
+                default: found = value.includes(SCOPE) ? $$(value) : [...root.querySelectorAll(value)];
             }
 
             return found.filter((node) => node instanceof Element).map(remember);
