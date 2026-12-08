@@ -1,0 +1,19 @@
+{
+    "name": "jackbayliss/browser-driver",
+    "description": "A fast browser driver for tests: Rust and CDP underneath, with a Dusk-compatible Browser on top.",
+    "type": "library",
+    "license": "proprietary",
+    "require": {
+        "php": "^8.3",
+        "ext-json": "*"
+    },
+    "suggest": {
+        "laravel/dusk": "To run existing Dusk tests on the driver with the UsesBrowserDriver trait."
+    },
+    "autoload": {
+        "psr-4": {
+            "BrowserDriver\\": "src/"
+        }
+    },
+    "minimum-stability": "stable"
+}
