@@ -19,6 +19,13 @@ class RemoteDriver
      */
     public ?string $promptText = null;
 
+    /**
+     * Where the mouse is, in viewport pixels, and which modifier keys are held down.
+     */
+    public array $mouse = [0, 0];
+
+    public int $modifiers = 0;
+
     public function __construct(public Page $page)
     {
         //
@@ -99,6 +106,11 @@ class RemoteDriver
     public function manage()
     {
         return new Options($this->page);
+    }
+
+    public function getKeyboard()
+    {
+        return new RemoteKeyboard($this);
     }
 
     public function takeScreenshot($path = null)

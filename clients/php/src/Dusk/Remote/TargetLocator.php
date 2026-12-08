@@ -19,7 +19,9 @@ class TargetLocator
 
     public function alert()
     {
-        throw new NoSuchAlertException('no such alert: dialogs are not supported by the browser driver yet');
+        $dialog = $this->driver->page->dialog() ?? throw new NoSuchAlertException('no such alert');
+
+        return new RemoteAlert($this->driver, $dialog);
     }
 
     public function frame($frame)

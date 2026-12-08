@@ -56,6 +56,22 @@ class Page
     }
 
     /**
+     * The open JavaScript dialog (type, message, defaultPrompt), or null.
+     */
+    public function dialog(): ?array
+    {
+        return $this->driver->send('dialog', ['page' => $this->id]);
+    }
+
+    /**
+     * Accept or dismiss the open dialog, answering a prompt with the given text.
+     */
+    public function handleDialog(bool $accept, ?string $text = null): static
+    {
+        return $this->tap('handleDialog', array_filter(['accept' => $accept, 'text' => $text], fn ($value) => $value !== null));
+    }
+
+    /**
      * Send a raw Chrome DevTools Protocol command to this page's session.
      */
     public function cdp(string $method, array $params = []): mixed

@@ -403,6 +403,99 @@ class Browser extends DuskBrowser
         return $this->asserting(fn () => $this->driverPage->run('isChecked', [$target, false]), "Checkbox [{$target}] was unexpectedly checked.");
     }
 
+    public function waitForDialog($seconds = null)
+    {
+        $seconds ??= static::$waitSeconds;
+        $deadline = microtime(true) + $seconds;
+
+        while ($this->driverPage->dialog() === null) {
+            if (microtime(true) > $deadline) {
+                throw new \Facebook\WebDriver\Exception\TimeoutException("Waited {$seconds} seconds for dialog.");
+            }
+
+            usleep(10_000);
+        }
+
+        return $this;
+    }
+
+    public function withinFrame($selector, Closure $callback)
+    {
+        $prefix = $this->resolver->prefix;
+        $this->resolver->prefix = $this->resolver->format($selector).' >>> body';
+
+        try {
+            $callback($this);
+        } finally {
+            $this->resolver->prefix = $prefix;
+        }
+
+        return $this;
+    }
+
+    public function mouseover($selector)
+    {
+        return $this->mouseTo($selector);
+    }
+
+    public function moveMouse($xOffset, $yOffset)
+    {
+        [$x, $y] = $this->driver->mouse;
+
+        return $this->mouseEvent('mouseMoved', $x + $xOffset, $y + $yOffset);
+    }
+
+    public function clickAndHold($selector = null)
+    {
+        return $this->mouseTo($selector)->mouseButton('mousePressed');
+    }
+
+    public function releaseMouse()
+    {
+        return $this->mouseButton('mouseReleased');
+    }
+
+    public function doubleClick($selector = null)
+    {
+        return $this->mouseTo($selector)
+            ->mouseButton('mousePressed')->mouseButton('mouseReleased')
+            ->mouseButton('mousePressed', clickCount: 2)->mouseButton('mouseReleased', clickCount: 2);
+    }
+
+    public function rightClick($selector = null)
+    {
+        return $this->mouseTo($selector)
+            ->mouseButton('mousePressed', 'right')
+            ->mouseButton('mouseReleased', 'right');
+    }
+
+    public function controlClick($selector = null)
+    {
+        $modifier = PHP_OS_FAMILY === 'Darwin' ? 4 : 2;
+
+        return $this->mouseTo($selector)
+            ->mouseButton('mousePressed', modifiers: $modifier)
+            ->mouseButton('mouseReleased', modifiers: $modifier);
+    }
+
+    public function drag($from, $to)
+    {
+        $this->mouseTo($from)->mouseButton('mousePressed');
+
+        [$x, $y] = $this->pointOf($to);
+
+        return $this->glide($x, $y)->mouseButton('mouseReleased');
+    }
+
+    public function dragOffset($selector, $x = 0, $y = 0)
+    {
+        $this->mouseTo($selector)->mouseButton('mousePressed');
+
+        [$fromX, $fromY] = $this->driver->mouse;
+
+        return $this->glide($fromX + $x, $fromY + $y)->mouseButton('mouseReleased');
+    }
+
     public function screenshot($name)
     {
         $this->driverPage->screenshot(rtrim(static::$storeScreenshotsAt, '/\\').DIRECTORY_SEPARATOR.$name.'.png');
@@ -449,6 +542,62 @@ class Browser extends DuskBrowser
     public function quit()
     {
         //
+    }
+
+    /**
+     * The middle of the element, once it can be clicked, in viewport pixels.
+     */
+    protected function pointOf(string $selector): array
+    {
+        $point = $this->driverPage->run('point', [$this->format($selector)]);
+
+        return [$point['x'], $point['y']];
+    }
+
+    /**
+     * Move the mouse to the element, or leave it where it is.
+     */
+    protected function mouseTo(?string $selector): static
+    {
+        return $selector === null ? $this : $this->mouseEvent('mouseMoved', ...$this->pointOf($selector));
+    }
+
+    /**
+     * Move the mouse in steps, as a hand would, so drag handlers see it travel.
+     */
+    protected function glide(float $x, float $y, int $steps = 5): static
+    {
+        [$fromX, $fromY] = $this->driver->mouse;
+
+        foreach (range(1, $steps) as $step) {
+            $this->mouseEvent('mouseMoved', $fromX + ($x - $fromX) * $step / $steps, $fromY + ($y - $fromY) * $step / $steps, buttons: 1);
+        }
+
+        return $this;
+    }
+
+    protected function mouseButton(string $type, string $button = 'left', int $clickCount = 1, int $modifiers = 0): static
+    {
+        [$x, $y] = $this->driver->mouse;
+
+        return $this->mouseEvent($type, $x, $y, $button, $clickCount, $modifiers);
+    }
+
+    protected function mouseEvent(string $type, float $x, float $y, string $button = 'none', int $clickCount = 0, int $modifiers = 0, int $buttons = 0): static
+    {
+        $this->driverPage->cdp('Input.dispatchMouseEvent', [
+            'type' => $type,
+            'x' => $x,
+            'y' => $y,
+            'button' => $button,
+            'buttons' => $buttons ?: ($type === 'mousePressed' ? ($button === 'right' ? 2 : 1) : 0),
+            'clickCount' => $clickCount,
+            'modifiers' => $modifiers | $this->driver->modifiers,
+        ]);
+
+        $this->driver->mouse = [$x, $y];
+
+        return $this;
     }
 
     /**

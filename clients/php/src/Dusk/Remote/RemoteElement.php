@@ -148,6 +148,23 @@ class RemoteElement extends RemoteWebElement
         return $other instanceof self && $other->getID() === $this->handle;
     }
 
+    public function takeElementScreenshot($path = null)
+    {
+        $rect = $this->js('(() => { const r = el.getBoundingClientRect(); return { x: r.x + scrollX, y: r.y + scrollY, width: r.width, height: r.height }; })()');
+
+        $data = base64_decode($this->driver->page->cdp('Page.captureScreenshot', [
+            'format' => 'png',
+            'clip' => $rect + ['scale' => 1],
+            'captureBeyondViewport' => true,
+        ])['data']);
+
+        if ($path) {
+            file_put_contents($path, $data);
+        }
+
+        return $data;
+    }
+
     /**
      * Evaluate an expression with the element as `el` and the given variables in scope.
      */
