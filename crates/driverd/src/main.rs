@@ -135,6 +135,8 @@ async fn handle(browser: &Browser, pages: &mut HashMap<String, Page>, next_page:
 
     Ok(match cmd {
         "goto" => page.goto(string("url")?).await.map(|_| Value::Null)?,
+        "back" => page.back().await.map(|_| Value::Null)?,
+        "forward" => page.forward().await.map(|_| Value::Null)?,
         "click" => page.click(string("selector")?).await.map(|_| Value::Null)?,
         "fill" => page.fill(string("selector")?, string("text")?).await.map(|_| Value::Null)?,
         "run" => {

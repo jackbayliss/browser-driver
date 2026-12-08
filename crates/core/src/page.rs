@@ -26,6 +26,8 @@ const NAVIGATION_ERRORS: &[&str] = &[
 struct LoadState {
     loads: u64,
     loading: bool,
+    /// Same-document navigations: history.pushState, fragments, and history moves between them.
+    within_document: u64,
 }
 
 /// One step of a batch. A batch runs entirely inside the page in a single round trip.
@@ -196,6 +198,46 @@ impl Page {
         Ok(())
     }
 
+    /// Goes back one page in history, as the browser's back button does, and waits for it to load.
+    pub async fn back(&self) -> Result<()> {
+        self.travel(-1).await
+    }
+
+    /// Goes forward one page in history and waits for it to load.
+    pub async fn forward(&self) -> Result<()> {
+        self.travel(1).await
+    }
+
+    /// Moves through history. Entry 0 is what the page showed before this test's first visit (a
+    /// recycled page keeps the last test's frozen document there), so going back to it shows a
+    /// blank page instead, as a fresh browser would. Going past either end does nothing.
+    async fn travel(&self, delta: i64) -> Result<()> {
+        let history = self.call("Page.getNavigationHistory", json!({})).await?;
+        let index = history["currentIndex"].as_i64().unwrap_or_default() + delta;
+
+        let Some(entry) = usize::try_from(index).ok().and_then(|index| history["entries"].get(index)) else {
+            return Ok(());
+        };
+
+        if index == 0 {
+            return self.goto("about:blank").await;
+        }
+
+        let before = *self.load.borrow();
+        let mut load = self.load.clone();
+
+        self.call("Page.navigateToHistoryEntry", json!({ "entryId": entry["id"] })).await?;
+
+        timeout(
+            self.timeout(),
+            load.wait_for(|state| (state.loads > before.loads && !state.loading) || state.within_document > before.within_document),
+        )
+        .await
+        .context("timed out waiting for the page to load after moving through history")??;
+
+        Ok(())
+    }
+
     /// Whether the page asked to navigate to another document since `events` was subscribed.
     /// Chrome sends the request before it replies to the input that caused it, so it's already buffered.
     fn requested_navigation(&self, events: &mut broadcast::Receiver<crate::connection::Event>) -> bool {
@@ -309,6 +351,7 @@ impl Page {
         tokio::try_join!(
             self.call("Emulation.setScriptExecutionDisabled", json!({ "value": true })),
             self.call("Page.stopLoading", json!({})),
+            self.call("Page.resetNavigationHistory", json!({})),
         )?;
         self.frozen.store(true, Ordering::Relaxed);
 
@@ -399,6 +442,10 @@ async fn track_loads(
                         origins.lock().unwrap().insert(origin.to_owned());
                     }
                 }
+            }
+            "Page.navigatedWithinDocument" if event.params["frameId"] == main_frame_id.as_str() => {
+                *url.lock().unwrap() = event.params["url"].as_str().unwrap_or_default().to_owned();
+                state.send_modify(|state| state.within_document += 1);
             }
             "Page.loadEventFired" => state.send_modify(|state| {
                 state.loads += 1;

@@ -56,7 +56,16 @@ class Browser extends DuskBrowser
 
     public function back()
     {
-        throw new BadMethodCallException('back() is not supported by the browser driver yet.');
+        $this->driverPage->back();
+
+        return $this;
+    }
+
+    public function forward()
+    {
+        $this->driverPage->forward();
+
+        return $this;
     }
 
     public function click($selector = null)

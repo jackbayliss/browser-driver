@@ -24,6 +24,22 @@ class Page
     }
 
     /**
+     * Go back one page in history and wait for it to load.
+     */
+    public function back(): static
+    {
+        return $this->tap('back');
+    }
+
+    /**
+     * Go forward one page in history and wait for it to load.
+     */
+    public function forward(): static
+    {
+        return $this->tap('forward');
+    }
+
+    /**
      * Click the element with trusted mouse events once it's visible, enabled, still and uncovered.
      */
     public function click(string $selector): static

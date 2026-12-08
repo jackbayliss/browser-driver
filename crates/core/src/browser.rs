@@ -26,6 +26,9 @@ const QUIET_FLAGS: &[&str] = &[
     "--disable-default-apps",
     "--disable-sync",
     "--disable-search-engine-choice-screen",
+    // History moves load the page again rather than restoring a cached one, so they behave the
+    // same every time and never bring back a document from the previous test.
+    "--disable-back-forward-cache",
     "--metrics-recording-only",
     "--mute-audio",
     "--password-store=basic",
