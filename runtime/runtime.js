@@ -54,7 +54,12 @@
             ?? candidates.find((el) => textOf(el).includes(text));
     };
 
-    const findLink = (root, text) => [...root.querySelectorAll('a')].find((el) => textOf(el).includes(text));
+    // The first displayed link with the text, as Dusk's :visible lookup finds it, else any link.
+    const findLink = (root, text) => {
+        const links = [...root.querySelectorAll('a')].filter((el) => textOf(el).includes(text));
+
+        return links.find((el) => isDisplayed(el)) ?? links[0];
+    };
 
     const findField = (root, name) => {
         const escaped = CSS.escape(name);
@@ -163,7 +168,11 @@
     });
 
     // Rendered text, as a user (and WebDriver) sees it: hidden elements and script contents left out.
-    const textOf = (el) => (el.innerText ?? el.textContent ?? '').replace(/\s+/g, ' ').trim();
+    // Line breaks are kept and spaces within a line collapsed, as WebDriver's getText() reads it.
+    const textOf = (el) => (el.innerText ?? el.textContent ?? '')
+        .replace(/[^\S\n]+/g, ' ')
+        .replace(/ ?\n ?/g, '\n')
+        .trim();
 
     const contains = (text, part, ignoreCase) => ignoreCase ? text.toLowerCase().includes(part.toLowerCase()) : text.includes(part);
 
@@ -368,8 +377,9 @@
             return true;
         },
 
+        // Any one of the expected texts will do, as Str::contains() takes them.
         async sees(selector, expected, ignoreCase, timeout) {
-            const has = (el) => contains(textOf(el), expected, ignoreCase);
+            const has = (el) => [].concat(expected).some((text) => contains(textOf(el), String(text), ignoreCase));
 
             await until(() => {
                 const el = $(selector);
@@ -388,8 +398,8 @@
             await until(() => {
                 const el = $(selector);
 
-                return !el || !contains(textOf(el), unexpected, ignoreCase);
-            }, timeout, () => `${selector} still contains "${unexpected}"`);
+                return el && !contains(textOf(el), unexpected, ignoreCase);
+            }, timeout, () => $(selector) ? `${selector} still contains "${unexpected}"` : `${selector} was not found`);
 
             return true;
         },

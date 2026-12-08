@@ -446,6 +446,7 @@ impl Page {
             self.call("Emulation.setScriptExecutionDisabled", json!({ "value": true })),
             self.call("Page.stopLoading", json!({})),
             self.call("Page.resetNavigationHistory", json!({})),
+            self.call("Emulation.clearDeviceMetricsOverride", json!({})),
         )?;
         self.frozen.store(true, Ordering::Relaxed);
 
