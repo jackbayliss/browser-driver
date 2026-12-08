@@ -1,0 +1,480 @@
+<?php
+
+namespace BrowserDriver\Dusk;
+
+use BadMethodCallException;
+use BrowserDriver\DriverException;
+use BrowserDriver\Page as DriverPage;
+use Illuminate\Support\Str;
+use Laravel\Dusk\Browser as DuskBrowser;
+use Laravel\Dusk\Dusk;
+use Laravel\Dusk\Page;
+use PHPUnit\Framework\Assert as PHPUnit;
+
+/**
+ * A Dusk browser running on the driver. It extends Dusk's own Browser, so tests that type-hint
+ * Laravel\Dusk\Browser, Dusk pages and macros keep working. Waits and assertions run inside the
+ * page and pass the moment their condition holds; assertions retry until it does, up to the
+ * browser's wait time.
+ */
+class Browser extends DuskBrowser
+{
+    /**
+     * Create a new browser instance.
+     */
+    public function __construct(public DriverPage $page)
+    {
+        parent::__construct(null);
+    }
+
+    public function visit($url)
+    {
+        if ($url instanceof Page) {
+            $page = $url;
+            $url = $page->url();
+        }
+
+        if (! Str::startsWith($url, ['http://', 'https://', 'about:', 'data:'])) {
+            $url = rtrim(static::$baseUrl, '/').'/'.ltrim($url, '/');
+        }
+
+        $this->page->goto($url);
+
+        if (isset($page)) {
+            $this->on($page);
+        }
+
+        return $this;
+    }
+
+    public function refresh()
+    {
+        $this->page->goto($this->page->url());
+
+        return $this;
+    }
+
+    public function back()
+    {
+        throw new BadMethodCallException('back() is not supported by the browser driver yet.');
+    }
+
+    public function click($selector = null)
+    {
+        if ($selector === null) {
+            throw new BadMethodCallException('click() needs a selector on the browser driver.');
+        }
+
+        $this->page->click($this->format($selector));
+
+        return $this;
+    }
+
+    public function press($button)
+    {
+        $this->page->click('button='.$this->format($button));
+
+        return $this;
+    }
+
+    public function pressAndWaitFor($button, $seconds = 5)
+    {
+        return $this->press($button);
+    }
+
+    public function clickLink($link, $element = 'a')
+    {
+        $this->page->click('link='.$link);
+
+        return $this;
+    }
+
+    public function type($field, $value)
+    {
+        $this->page->fill($this->field($field), (string) $value);
+
+        return $this;
+    }
+
+    public function typeSlowly($field, $value, $pause = 100)
+    {
+        return $this->type($field, $value);
+    }
+
+    public function append($field, $value)
+    {
+        $field = $this->field($field);
+
+        $this->page->fill($field, $this->page->run('value', [$field]).$value);
+
+        return $this;
+    }
+
+    public function clear($field)
+    {
+        $this->page->fill($this->field($field), '');
+
+        return $this;
+    }
+
+    public function select($field, $value = null)
+    {
+        if ($value === null) {
+            throw new BadMethodCallException('select() needs a value on the browser driver.');
+        }
+
+        $this->page->run('select', [$this->field($field), (string) $value], readOnly: false);
+
+        return $this;
+    }
+
+    public function check($field, $value = null)
+    {
+        return $this->toggle($this->checkable($field, $value, 'checkbox'), true);
+    }
+
+    public function uncheck($field, $value = null)
+    {
+        return $this->toggle($this->checkable($field, $value, 'checkbox'), false);
+    }
+
+    public function radio($field, $value)
+    {
+        return $this->toggle($this->checkable($field, $value, 'radio'), true);
+    }
+
+    public function value($selector, $value = null)
+    {
+        if (func_num_args() === 1) {
+            return $this->page->run('value', [$this->format($selector)]);
+        }
+
+        $this->page->run('setValue', [$this->format($selector), (string) $value], readOnly: false);
+
+        return $this;
+    }
+
+    public function text($selector)
+    {
+        return $this->page->run('read', [$this->format($selector)]);
+    }
+
+    public function attribute($selector, $attribute)
+    {
+        return $this->page->run('attribute', [$this->format($selector), $attribute]);
+    }
+
+    public function script($scripts)
+    {
+        return collect((array) $scripts)
+            ->map(fn (string $script) => $this->page->evaluate("(() => { {$script} })()"))
+            ->all();
+    }
+
+    public function pause($milliseconds)
+    {
+        usleep($milliseconds * 1000);
+
+        return $this;
+    }
+
+    public function waitFor($selector, $seconds = null)
+    {
+        return $this->waiting($seconds, fn () => $this->page->run('visible', [$this->format($selector)]));
+    }
+
+    public function waitUntilMissing($selector, $seconds = null)
+    {
+        return $this->waiting($seconds, fn () => $this->page->run('gone', [$this->format($selector)]));
+    }
+
+    public function waitForText($text, $seconds = null, $ignoreCase = false)
+    {
+        return $this->waitForTextIn('body', $text, $seconds, $ignoreCase);
+    }
+
+    public function waitForTextIn($selector, $text, $seconds = null, $ignoreCase = false)
+    {
+        if ($ignoreCase) {
+            $script = sprintf(
+                'return document.querySelector(%s)?.innerText.toLowerCase().includes(%s)',
+                json_encode($this->format($selector)),
+                json_encode(Str::lower($text)),
+            );
+
+            return $this->waitUntil($script, $seconds);
+        }
+
+        return $this->waiting($seconds, fn () => $this->page->run('text', [$this->format($selector), $text, true]));
+    }
+
+    public function waitForLink($link, $seconds = null)
+    {
+        return $this->waiting($seconds, fn () => $this->page->run('present', ['link='.$link]));
+    }
+
+    public function waitForLocation($path, $seconds = null)
+    {
+        return $this->waiting($seconds, fn () => $this->page->run('pathIs', [$path]));
+    }
+
+    public function waitUntil($script, $seconds = null, $message = null)
+    {
+        return $this->waiting($seconds, fn () => $this->page->run('waitScript', [$script]));
+    }
+
+    public function assertSee($text, $ignoreCase = false)
+    {
+        return $this->assertSeeIn('', $text, $ignoreCase);
+    }
+
+    public function assertDontSee($text, $ignoreCase = false)
+    {
+        return $this->assertDontSeeIn('', $text, $ignoreCase);
+    }
+
+    public function assertSeeIn($selector, $text, $ignoreCase = false)
+    {
+        $target = $this->format($selector ?: 'body');
+
+        if ($ignoreCase) {
+            return $this->asserting(
+                fn () => $this->waitForTextIn($target, $text, null, true),
+                "Did not see expected text [{$text}] within element [{$target}].",
+            );
+        }
+
+        return $this->asserting(
+            fn () => $this->page->run('text', [$target, $text, true]),
+            "Did not see expected text [{$text}] within element [{$target}].",
+        );
+    }
+
+    public function assertDontSeeIn($selector, $text, $ignoreCase = false)
+    {
+        $target = $this->format($selector ?: 'body');
+
+        return $this->asserting(
+            fn () => $this->page->run('noText', [$target, $text]),
+            "Saw unexpected text [{$text}] within element [{$target}].",
+        );
+    }
+
+    public function assertSeeLink($link)
+    {
+        return $this->asserting(fn () => $this->page->run('present', ['link='.$link]), "Did not see expected link [{$link}].");
+    }
+
+    public function assertPathIs($path)
+    {
+        return $this->asserting(fn () => $this->page->run('pathIs', [$path]), "Actual path does not equal expected path [{$path}].");
+    }
+
+    public function assertUrlIs($url)
+    {
+        PHPUnit::assertSame($url, Str::before($this->page->url(), '?'), "Actual URL does not equal expected URL [{$url}].");
+
+        return $this;
+    }
+
+    public function assertTitle($title)
+    {
+        PHPUnit::assertSame($title, $this->page->evaluate('document.title'), "Expected title [{$title}] does not equal actual title.");
+
+        return $this;
+    }
+
+    public function assertTitleContains($title)
+    {
+        PHPUnit::assertStringContainsString($title, $this->page->evaluate('document.title'), "Did not see expected value [{$title}] within title.");
+
+        return $this;
+    }
+
+    public function assertPresent($selector)
+    {
+        $target = $this->format($selector);
+
+        return $this->asserting(fn () => $this->page->run('present', [$target]), "Element [{$target}] is not present.");
+    }
+
+    public function assertMissing($selector)
+    {
+        $target = $this->format($selector);
+
+        return $this->asserting(fn () => $this->page->run('gone', [$target]), "Saw unexpected element [{$target}].");
+    }
+
+    public function assertVisible($selector)
+    {
+        $target = $this->format($selector);
+
+        return $this->asserting(fn () => $this->page->run('visible', [$target]), "Element [{$target}] is not visible.");
+    }
+
+    public function assertCount($selector, $expected)
+    {
+        $target = $this->format($selector);
+
+        return $this->asserting(
+            fn () => $this->page->run('count', [$target, (int) $expected]),
+            "Expected element [{$target}] exactly {$expected} times.",
+        );
+    }
+
+    public function assertInputValue($field, $value)
+    {
+        return $this->asserting(
+            fn () => $this->page->run('inputValue', [$this->field($field), (string) $value]),
+            "Expected value [{$value}] for the [{$field}] input does not equal the actual value.",
+        );
+    }
+
+    public function assertValue($selector, $value)
+    {
+        $target = $this->format($selector);
+
+        return $this->asserting(
+            fn () => $this->page->run('inputValue', [$target, (string) $value]),
+            "Did not see expected value [{$value}] within element [{$target}].",
+        );
+    }
+
+    public function assertSelected($field, $value)
+    {
+        return $this->assertInputValue($field, $value);
+    }
+
+    public function assertChecked($field, $value = null)
+    {
+        $target = $this->checkable($field, $value, 'checkbox');
+
+        return $this->asserting(fn () => $this->page->run('isChecked', [$target, true]), "Expected checkbox [{$target}] to be checked, but it wasn't.");
+    }
+
+    public function assertNotChecked($field, $value = null)
+    {
+        $target = $this->checkable($field, $value, 'checkbox');
+
+        return $this->asserting(fn () => $this->page->run('isChecked', [$target, false]), "Checkbox [{$target}] was unexpectedly checked.");
+    }
+
+    public function screenshot($name)
+    {
+        $this->page->screenshot(rtrim(static::$storeScreenshotsAt, '/\\').DIRECTORY_SEPARATOR.$name.'.png');
+
+        return $this;
+    }
+
+    public function storeSource($name)
+    {
+        $source = $this->page->evaluate('document.documentElement.outerHTML');
+
+        if (! empty($source) && is_dir(static::$storeSourceAt)) {
+            file_put_contents(rtrim(static::$storeSourceAt, '/\\').DIRECTORY_SEPARATOR.$name.'.txt', $source);
+        }
+
+        return $this;
+    }
+
+    public function storeConsoleLog($name)
+    {
+        return $this;
+    }
+
+    public function resize($width, $height)
+    {
+        return $this;
+    }
+
+    public function maximize()
+    {
+        return $this;
+    }
+
+    public function fitContent()
+    {
+        return $this;
+    }
+
+    public function disableFitOnFailure()
+    {
+        return $this;
+    }
+
+    public function quit()
+    {
+        //
+    }
+
+    /**
+     * Turn Dusk's "@name" shorthand into a [dusk="name"] attribute selector.
+     */
+    protected function format(string $selector): string
+    {
+        return preg_replace('/@([\w\-.:]+)/', '['.Dusk::$selectorHtmlAttribute.'="$1"]', $selector);
+    }
+
+    /**
+     * A field, found the way Dusk finds one: by id, then input, textarea or select name, then selector.
+     */
+    protected function field(string $field): string
+    {
+        return 'field='.$this->format($field);
+    }
+
+    /**
+     * A checkbox or radio: the given value narrows a field name to one input.
+     */
+    protected function checkable(string $field, ?string $value, string $type): string
+    {
+        return $value === null
+            ? $this->field($field)
+            : sprintf('input[type=%s][name="%s"][value="%s"]', $type, addslashes($field), addslashes($value));
+    }
+
+    /**
+     * Click a checkbox or radio only if it isn't already in the wanted state.
+     */
+    protected function toggle(string $selector, bool $checked): static
+    {
+        if ($this->page->run('checked', [$selector]) !== $checked) {
+            $this->page->click($selector);
+        }
+
+        return $this;
+    }
+
+    /**
+     * Run a wait, holding out for the given seconds rather than the page's default.
+     */
+    protected function waiting(?int $seconds, callable $wait): static
+    {
+        $default = $this->page->timeout;
+        $this->page->timeout = ($seconds ?? static::$waitSeconds) * 1000;
+
+        try {
+            $wait();
+        } finally {
+            $this->page->timeout = $default;
+        }
+
+        return $this;
+    }
+
+    /**
+     * Turn a failed in-page check into a PHPUnit assertion failure, keeping the driver's detail.
+     */
+    protected function asserting(callable $check, string $message): static
+    {
+        try {
+            $check();
+        } catch (DriverException $exception) {
+            PHPUnit::fail($message."\n".$exception->getMessage());
+        }
+
+        PHPUnit::assertTrue(true);
+
+        return $this;
+    }
+}
