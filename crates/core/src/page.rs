@@ -4,7 +4,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use anyhow::{Context as _, Result, anyhow, bail};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tokio::sync::{broadcast, watch};
 use tokio::task::JoinHandle;
@@ -29,7 +29,7 @@ struct LoadState {
 }
 
 /// One step of a batch. A batch runs entirely inside the page in a single round trip.
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
 pub enum Step {
     Click { selector: String },
@@ -79,7 +79,9 @@ pub struct Page {
     connection: Connection,
     session_id: Arc<str>,
     context_id: String,
+    main_frame_id: String,
     load: watch::Receiver<LoadState>,
+    url: Arc<Mutex<String>>,
     origins: Arc<Mutex<HashSet<String>>>,
     frozen: AtomicBool,
     listener: JoinHandle<()>,
@@ -102,8 +104,15 @@ impl Page {
         let session_id: Arc<str> = attached["sessionId"].as_str().context("no sessionId")?.into();
 
         let (state, load) = watch::channel(LoadState::default());
-        let origins = Arc::default();
-        let listener = tokio::spawn(track_loads(connection.events(), session_id.clone(), target_id, state, Arc::clone(&origins)));
+        let (url, origins) = (Arc::default(), Arc::default());
+        let listener = tokio::spawn(track_loads(
+            connection.events(),
+            session_id.clone(),
+            target_id.clone(),
+            state,
+            Arc::clone(&url),
+            Arc::clone(&origins),
+        ));
 
         let session = Some(&*session_id);
         tokio::try_join!(
@@ -114,7 +123,18 @@ impl Page {
             connection.call(session, "Animation.setPlaybackRate", json!({ "playbackRate": animation_speed })),
         )?;
 
-        Ok(Self { connection, session_id, context_id, load, origins, frozen: AtomicBool::new(false), listener, timeout_ms: 5_000 })
+        Ok(Self {
+            connection,
+            session_id,
+            context_id,
+            main_frame_id: target_id,
+            load,
+            url,
+            origins,
+            frozen: AtomicBool::new(false),
+            listener,
+            timeout_ms: 5_000,
+        })
     }
 
     /// How long waits and expectations hold out before failing. Defaults to 5 seconds.
@@ -147,13 +167,17 @@ impl Page {
     }
 
     /// Clicks with real, trusted mouse events once the element is visible, enabled, still and uncovered.
+    /// If the click submits a form or follows a link, waits for the new page to load.
     pub async fn click(&self, selector: &str) -> Result<()> {
-        let point = self.runtime("point", json!([selector, self.timeout_ms]), true).await?;
+        let point = self.run("point", json!([selector, self.timeout_ms]), true).await?;
         let (x, y) = (&point["x"], &point["y"]);
 
         let moved = json!({ "type": "mouseMoved", "x": x, "y": y });
         let pressed = json!({ "type": "mousePressed", "x": x, "y": y, "button": "left", "clickCount": 1 });
         let released = json!({ "type": "mouseReleased", "x": x, "y": y, "button": "left", "clickCount": 1 });
+
+        let mut events = self.connection.events();
+        let before = self.load.borrow().loads;
 
         tokio::try_join!(
             self.call("Input.dispatchMouseEvent", moved),
@@ -161,12 +185,43 @@ impl Page {
             self.call("Input.dispatchMouseEvent", released),
         )?;
 
+        if self.requested_navigation(&mut events) {
+            let mut load = self.load.clone();
+
+            timeout(self.timeout(), load.wait_for(|state| state.loads > before && !state.loading))
+                .await
+                .with_context(|| format!("timed out waiting for the page to load after clicking {selector}"))??;
+        }
+
         Ok(())
+    }
+
+    /// Whether the page asked to navigate to another document since `events` was subscribed.
+    /// Chrome sends the request before it replies to the input that caused it, so it's already buffered.
+    fn requested_navigation(&self, events: &mut broadcast::Receiver<crate::connection::Event>) -> bool {
+        let document = |url: &str| url.split('#').next().unwrap_or_default().to_owned();
+        let current = document(&self.url.lock().unwrap());
+
+        loop {
+            match events.try_recv() {
+                Ok(event) => {
+                    let requested = event.method == "Page.frameRequestedNavigation"
+                        && event.session_id.as_deref() == Some(&*self.session_id)
+                        && event.params["frameId"] == self.main_frame_id.as_str();
+
+                    if requested && document(event.params["url"].as_str().unwrap_or_default()) != current {
+                        return true;
+                    }
+                }
+                Err(broadcast::error::TryRecvError::Lagged(_)) => continue,
+                Err(_) => return false,
+            }
+        }
     }
 
     /// Replaces the field's contents with trusted text input.
     pub async fn fill(&self, selector: &str, text: &str) -> Result<()> {
-        self.runtime("focus", json!([selector, self.timeout_ms]), true).await?;
+        self.run("focus", json!([selector, self.timeout_ms]), true).await?;
 
         if text.is_empty() {
             self.call("Input.dispatchKeyEvent", json!({ "type": "keyDown", "key": "Delete", "code": "Delete", "windowsVirtualKeyCode": 46 })).await?;
@@ -179,23 +234,23 @@ impl Page {
     }
 
     pub async fn expect_text(&self, selector: &str, text: &str) -> Result<()> {
-        self.runtime("text", json!([selector, text, false, self.timeout_ms]), true).await.map(drop)
+        self.run("text", json!([selector, text, false, self.timeout_ms]), true).await.map(drop)
     }
 
     pub async fn expect_contains(&self, selector: &str, text: &str) -> Result<()> {
-        self.runtime("text", json!([selector, text, true, self.timeout_ms]), true).await.map(drop)
+        self.run("text", json!([selector, text, true, self.timeout_ms]), true).await.map(drop)
     }
 
     pub async fn expect_count(&self, selector: &str, count: usize) -> Result<()> {
-        self.runtime("count", json!([selector, count, self.timeout_ms]), true).await.map(drop)
+        self.run("count", json!([selector, count, self.timeout_ms]), true).await.map(drop)
     }
 
     pub async fn expect_visible(&self, selector: &str) -> Result<()> {
-        self.runtime("visible", json!([selector, self.timeout_ms]), true).await.map(drop)
+        self.run("visible", json!([selector, self.timeout_ms]), true).await.map(drop)
     }
 
     pub async fn expect_gone(&self, selector: &str) -> Result<()> {
-        self.runtime("gone", json!([selector, self.timeout_ms]), true).await.map(drop)
+        self.run("gone", json!([selector, self.timeout_ms]), true).await.map(drop)
     }
 
     /// Runs every step inside the page in one round trip. Clicks and fills are synthetic events.
@@ -206,10 +261,25 @@ impl Page {
     pub async fn batch(&self, steps: &[Step]) -> Result<()> {
         let read_only = steps.iter().all(Step::is_expectation);
 
-        match self.runtime("batch", json!([steps, self.timeout_ms]), read_only).await {
+        match self.run("batch", json!([steps, self.timeout_ms]), read_only).await {
             Err(error) if !read_only && is_navigation(&error.to_string()) => self.settle().await,
             result => result.map(drop),
         }
+    }
+
+    /// A PNG of the viewport.
+    pub async fn screenshot(&self) -> Result<Vec<u8>> {
+        use base64::Engine as _;
+
+        let result = self.call("Page.captureScreenshot", json!({ "format": "png" })).await?;
+        let data = result["data"].as_str().context("no screenshot data")?;
+
+        Ok(base64::engine::general_purpose::STANDARD.decode(data)?)
+    }
+
+    /// The page's current URL.
+    pub async fn url(&self) -> Result<String> {
+        Ok(self.evaluate("location.href").await?.as_str().unwrap_or_default().to_owned())
     }
 
     /// Every cookie the page can see, across all origins, as CDP returns them.
@@ -260,8 +330,9 @@ impl Page {
             .map(drop)
     }
 
-    /// Calls a runtime function. Read-only calls are retried when a navigation destroys the page mid-call.
-    async fn runtime(&self, function: &str, args: Value, retry_on_navigation: bool) -> Result<Value> {
+    /// Calls a function of the in-page runtime with the given arguments. Read-only calls are
+    /// retried when a navigation destroys the page mid-call; calls that change the page are not.
+    pub async fn run(&self, function: &str, args: Value, retry_on_navigation: bool) -> Result<Value> {
         let expression = format!(
             "(globalThis.__driver ?? (() => {{ throw new Error('driver runtime missing') }})()).{function}(...{args})"
         );
@@ -300,6 +371,7 @@ async fn track_loads(
     session_id: Arc<str>,
     main_frame_id: String,
     state: watch::Sender<LoadState>,
+    url: Arc<Mutex<String>>,
     origins: Arc<Mutex<HashSet<String>>>,
 ) {
     loop {
@@ -318,6 +390,10 @@ async fn track_loads(
                 state.send_modify(|state| state.loading = true);
             }
             "Page.frameNavigated" => {
+                if event.params.pointer("/frame/id").and_then(Value::as_str) == Some(main_frame_id.as_str()) {
+                    *url.lock().unwrap() = event.params.pointer("/frame/url").and_then(Value::as_str).unwrap_or_default().to_owned();
+                }
+
                 if let Some(origin) = event.params.pointer("/frame/securityOrigin").and_then(Value::as_str) {
                     if origin.starts_with("http") {
                         origins.lock().unwrap().insert(origin.to_owned());
@@ -337,11 +413,15 @@ fn is_navigation(message: &str) -> bool {
     NAVIGATION_ERRORS.iter().any(|error| message.contains(error))
 }
 
+/// The exception's message without its JavaScript stack: "Timed out after 5000ms: #save was not found".
 fn describe_exception(details: &Value) -> String {
-    details
+    let description = details
         .pointer("/exception/description")
         .or_else(|| details.get("text"))
         .and_then(Value::as_str)
-        .unwrap_or("JavaScript exception")
-        .to_owned()
+        .unwrap_or("JavaScript exception");
+
+    let message = description.lines().next().unwrap_or(description);
+
+    message.strip_prefix("Error: ").unwrap_or(message).to_owned()
 }

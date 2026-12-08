@@ -69,7 +69,7 @@ fn default_chrome() -> PathBuf {
 
 pub struct Browser {
     connection: Connection,
-    child: Child,
+    child: Mutex<Child>,
     profile: PathBuf,
     pool: Pool,
     animation_speed: f64,
@@ -147,7 +147,7 @@ impl Browser {
         let connection = Connection::connect(&ws_url).await?;
         let pool = Pool::warm(&connection, options.pool_size, options.animation_speed);
 
-        Ok(Self { connection, child, profile, pool, animation_speed: options.animation_speed })
+        Ok(Self { connection, child: Mutex::new(child), profile, pool, animation_speed: options.animation_speed })
     }
 
     /// A page in its own isolated browser context, with no cookies or storage shared with any other.
@@ -172,11 +172,11 @@ impl Browser {
         });
     }
 
-    pub async fn close(mut self) -> Result<()> {
+    pub async fn close(&self) -> Result<()> {
         self.pool.warmers.iter().for_each(JoinHandle::abort);
 
         let _ = self.connection.call(None, "Browser.close", json!({})).await;
-        let _ = timeout(Duration::from_secs(5), self.child.wait()).await;
+        let _ = timeout(Duration::from_secs(5), self.child.lock().await.wait()).await;
         let _ = std::fs::remove_dir_all(&self.profile);
 
         Ok(())
