@@ -179,6 +179,22 @@
         return rect.width > 0 && rect.height > 0 && getComputedStyle(el).visibility !== 'hidden';
     };
 
+    // Displayed as WebDriver means it: visible, and not faded out to opacity 0 by itself or an
+    // ancestor. waitFor and waitUntilMissing, assertVisible and assertMissing all use this.
+    const isDisplayed = (el) => {
+        if (!isVisible(el)) {
+            return false;
+        }
+
+        for (let node = el; node instanceof Element; node = node.parentElement) {
+            if (getComputedStyle(node).opacity === '0') {
+                return false;
+            }
+        }
+
+        return true;
+    };
+
     const isAnimating = (el) => document.getAnimations().some((animation) => {
         const target = animation.effect?.target;
 
@@ -467,13 +483,13 @@
         },
 
         async visible(selector, timeout) {
-            await until(() => isVisible($(selector)), timeout, () => `${selector} is not visible`);
+            await until(() => isDisplayed($(selector)), timeout, () => `${selector} is not visible`);
 
             return true;
         },
 
         async gone(selector, timeout) {
-            await until(() => !$(selector), timeout, () => `${selector} is still present`);
+            await until(() => !isDisplayed($(selector)), timeout, () => `${selector} is still visible`);
 
             return true;
         },
