@@ -22,7 +22,7 @@ class Browser extends DuskBrowser
     /**
      * Create a new browser instance.
      */
-    public function __construct(public DriverPage $page)
+    public function __construct(public DriverPage $driverPage)
     {
         parent::__construct(null);
     }
@@ -38,7 +38,7 @@ class Browser extends DuskBrowser
             $url = rtrim(static::$baseUrl, '/').'/'.ltrim($url, '/');
         }
 
-        $this->page->goto($url);
+        $this->driverPage->goto($url);
 
         if (isset($page)) {
             $this->on($page);
@@ -49,7 +49,7 @@ class Browser extends DuskBrowser
 
     public function refresh()
     {
-        $this->page->goto($this->page->url());
+        $this->driverPage->goto($this->driverPage->url());
 
         return $this;
     }
@@ -65,14 +65,14 @@ class Browser extends DuskBrowser
             throw new BadMethodCallException('click() needs a selector on the browser driver.');
         }
 
-        $this->page->click($this->format($selector));
+        $this->driverPage->click($this->format($selector));
 
         return $this;
     }
 
     public function press($button)
     {
-        $this->page->click('button='.$this->format($button));
+        $this->driverPage->click('button='.$this->format($button));
 
         return $this;
     }
@@ -84,14 +84,14 @@ class Browser extends DuskBrowser
 
     public function clickLink($link, $element = 'a')
     {
-        $this->page->click('link='.$link);
+        $this->driverPage->click('link='.$link);
 
         return $this;
     }
 
     public function type($field, $value)
     {
-        $this->page->fill($this->field($field), (string) $value);
+        $this->driverPage->fill($this->field($field), (string) $value);
 
         return $this;
     }
@@ -105,14 +105,14 @@ class Browser extends DuskBrowser
     {
         $field = $this->field($field);
 
-        $this->page->fill($field, $this->page->run('value', [$field]).$value);
+        $this->driverPage->fill($field, $this->driverPage->run('value', [$field]).$value);
 
         return $this;
     }
 
     public function clear($field)
     {
-        $this->page->fill($this->field($field), '');
+        $this->driverPage->fill($this->field($field), '');
 
         return $this;
     }
@@ -123,7 +123,7 @@ class Browser extends DuskBrowser
             throw new BadMethodCallException('select() needs a value on the browser driver.');
         }
 
-        $this->page->run('select', [$this->field($field), (string) $value], readOnly: false);
+        $this->driverPage->run('select', [$this->field($field), (string) $value], readOnly: false);
 
         return $this;
     }
@@ -146,28 +146,28 @@ class Browser extends DuskBrowser
     public function value($selector, $value = null)
     {
         if (func_num_args() === 1) {
-            return $this->page->run('value', [$this->format($selector)]);
+            return $this->driverPage->run('value', [$this->format($selector)]);
         }
 
-        $this->page->run('setValue', [$this->format($selector), (string) $value], readOnly: false);
+        $this->driverPage->run('setValue', [$this->format($selector), (string) $value], readOnly: false);
 
         return $this;
     }
 
     public function text($selector)
     {
-        return $this->page->run('read', [$this->format($selector)]);
+        return $this->driverPage->run('read', [$this->format($selector)]);
     }
 
     public function attribute($selector, $attribute)
     {
-        return $this->page->run('attribute', [$this->format($selector), $attribute]);
+        return $this->driverPage->run('attribute', [$this->format($selector), $attribute]);
     }
 
     public function script($scripts)
     {
         return collect((array) $scripts)
-            ->map(fn (string $script) => $this->page->evaluate("(() => { {$script} })()"))
+            ->map(fn (string $script) => $this->driverPage->evaluate("(() => { {$script} })()"))
             ->all();
     }
 
@@ -180,12 +180,12 @@ class Browser extends DuskBrowser
 
     public function waitFor($selector, $seconds = null)
     {
-        return $this->waiting($seconds, fn () => $this->page->run('visible', [$this->format($selector)]));
+        return $this->waiting($seconds, fn () => $this->driverPage->run('visible', [$this->format($selector)]));
     }
 
     public function waitUntilMissing($selector, $seconds = null)
     {
-        return $this->waiting($seconds, fn () => $this->page->run('gone', [$this->format($selector)]));
+        return $this->waiting($seconds, fn () => $this->driverPage->run('gone', [$this->format($selector)]));
     }
 
     public function waitForText($text, $seconds = null, $ignoreCase = false)
@@ -205,22 +205,22 @@ class Browser extends DuskBrowser
             return $this->waitUntil($script, $seconds);
         }
 
-        return $this->waiting($seconds, fn () => $this->page->run('text', [$this->format($selector), $text, true]));
+        return $this->waiting($seconds, fn () => $this->driverPage->run('text', [$this->format($selector), $text, true]));
     }
 
     public function waitForLink($link, $seconds = null)
     {
-        return $this->waiting($seconds, fn () => $this->page->run('present', ['link='.$link]));
+        return $this->waiting($seconds, fn () => $this->driverPage->run('present', ['link='.$link]));
     }
 
     public function waitForLocation($path, $seconds = null)
     {
-        return $this->waiting($seconds, fn () => $this->page->run('pathIs', [$path]));
+        return $this->waiting($seconds, fn () => $this->driverPage->run('pathIs', [$path]));
     }
 
     public function waitUntil($script, $seconds = null, $message = null)
     {
-        return $this->waiting($seconds, fn () => $this->page->run('waitScript', [$script]));
+        return $this->waiting($seconds, fn () => $this->driverPage->run('waitScript', [$script]));
     }
 
     public function assertSee($text, $ignoreCase = false)
@@ -245,7 +245,7 @@ class Browser extends DuskBrowser
         }
 
         return $this->asserting(
-            fn () => $this->page->run('text', [$target, $text, true]),
+            fn () => $this->driverPage->run('text', [$target, $text, true]),
             "Did not see expected text [{$text}] within element [{$target}].",
         );
     }
@@ -255,38 +255,38 @@ class Browser extends DuskBrowser
         $target = $this->format($selector ?: 'body');
 
         return $this->asserting(
-            fn () => $this->page->run('noText', [$target, $text]),
+            fn () => $this->driverPage->run('noText', [$target, $text]),
             "Saw unexpected text [{$text}] within element [{$target}].",
         );
     }
 
     public function assertSeeLink($link)
     {
-        return $this->asserting(fn () => $this->page->run('present', ['link='.$link]), "Did not see expected link [{$link}].");
+        return $this->asserting(fn () => $this->driverPage->run('present', ['link='.$link]), "Did not see expected link [{$link}].");
     }
 
     public function assertPathIs($path)
     {
-        return $this->asserting(fn () => $this->page->run('pathIs', [$path]), "Actual path does not equal expected path [{$path}].");
+        return $this->asserting(fn () => $this->driverPage->run('pathIs', [$path]), "Actual path does not equal expected path [{$path}].");
     }
 
     public function assertUrlIs($url)
     {
-        PHPUnit::assertSame($url, Str::before($this->page->url(), '?'), "Actual URL does not equal expected URL [{$url}].");
+        PHPUnit::assertSame($url, Str::before($this->driverPage->url(), '?'), "Actual URL does not equal expected URL [{$url}].");
 
         return $this;
     }
 
     public function assertTitle($title)
     {
-        PHPUnit::assertSame($title, $this->page->evaluate('document.title'), "Expected title [{$title}] does not equal actual title.");
+        PHPUnit::assertSame($title, $this->driverPage->evaluate('document.title'), "Expected title [{$title}] does not equal actual title.");
 
         return $this;
     }
 
     public function assertTitleContains($title)
     {
-        PHPUnit::assertStringContainsString($title, $this->page->evaluate('document.title'), "Did not see expected value [{$title}] within title.");
+        PHPUnit::assertStringContainsString($title, $this->driverPage->evaluate('document.title'), "Did not see expected value [{$title}] within title.");
 
         return $this;
     }
@@ -295,21 +295,21 @@ class Browser extends DuskBrowser
     {
         $target = $this->format($selector);
 
-        return $this->asserting(fn () => $this->page->run('present', [$target]), "Element [{$target}] is not present.");
+        return $this->asserting(fn () => $this->driverPage->run('present', [$target]), "Element [{$target}] is not present.");
     }
 
     public function assertMissing($selector)
     {
         $target = $this->format($selector);
 
-        return $this->asserting(fn () => $this->page->run('gone', [$target]), "Saw unexpected element [{$target}].");
+        return $this->asserting(fn () => $this->driverPage->run('gone', [$target]), "Saw unexpected element [{$target}].");
     }
 
     public function assertVisible($selector)
     {
         $target = $this->format($selector);
 
-        return $this->asserting(fn () => $this->page->run('visible', [$target]), "Element [{$target}] is not visible.");
+        return $this->asserting(fn () => $this->driverPage->run('visible', [$target]), "Element [{$target}] is not visible.");
     }
 
     public function assertCount($selector, $expected)
@@ -317,7 +317,7 @@ class Browser extends DuskBrowser
         $target = $this->format($selector);
 
         return $this->asserting(
-            fn () => $this->page->run('count', [$target, (int) $expected]),
+            fn () => $this->driverPage->run('count', [$target, (int) $expected]),
             "Expected element [{$target}] exactly {$expected} times.",
         );
     }
@@ -325,7 +325,7 @@ class Browser extends DuskBrowser
     public function assertInputValue($field, $value)
     {
         return $this->asserting(
-            fn () => $this->page->run('inputValue', [$this->field($field), (string) $value]),
+            fn () => $this->driverPage->run('inputValue', [$this->field($field), (string) $value]),
             "Expected value [{$value}] for the [{$field}] input does not equal the actual value.",
         );
     }
@@ -335,7 +335,7 @@ class Browser extends DuskBrowser
         $target = $this->format($selector);
 
         return $this->asserting(
-            fn () => $this->page->run('inputValue', [$target, (string) $value]),
+            fn () => $this->driverPage->run('inputValue', [$target, (string) $value]),
             "Did not see expected value [{$value}] within element [{$target}].",
         );
     }
@@ -349,26 +349,26 @@ class Browser extends DuskBrowser
     {
         $target = $this->checkable($field, $value, 'checkbox');
 
-        return $this->asserting(fn () => $this->page->run('isChecked', [$target, true]), "Expected checkbox [{$target}] to be checked, but it wasn't.");
+        return $this->asserting(fn () => $this->driverPage->run('isChecked', [$target, true]), "Expected checkbox [{$target}] to be checked, but it wasn't.");
     }
 
     public function assertNotChecked($field, $value = null)
     {
         $target = $this->checkable($field, $value, 'checkbox');
 
-        return $this->asserting(fn () => $this->page->run('isChecked', [$target, false]), "Checkbox [{$target}] was unexpectedly checked.");
+        return $this->asserting(fn () => $this->driverPage->run('isChecked', [$target, false]), "Checkbox [{$target}] was unexpectedly checked.");
     }
 
     public function screenshot($name)
     {
-        $this->page->screenshot(rtrim(static::$storeScreenshotsAt, '/\\').DIRECTORY_SEPARATOR.$name.'.png');
+        $this->driverPage->screenshot(rtrim(static::$storeScreenshotsAt, '/\\').DIRECTORY_SEPARATOR.$name.'.png');
 
         return $this;
     }
 
     public function storeSource($name)
     {
-        $source = $this->page->evaluate('document.documentElement.outerHTML');
+        $source = $this->driverPage->evaluate('document.documentElement.outerHTML');
 
         if (! empty($source) && is_dir(static::$storeSourceAt)) {
             file_put_contents(rtrim(static::$storeSourceAt, '/\\').DIRECTORY_SEPARATOR.$name.'.txt', $source);
@@ -438,8 +438,8 @@ class Browser extends DuskBrowser
      */
     protected function toggle(string $selector, bool $checked): static
     {
-        if ($this->page->run('checked', [$selector]) !== $checked) {
-            $this->page->click($selector);
+        if ($this->driverPage->run('checked', [$selector]) !== $checked) {
+            $this->driverPage->click($selector);
         }
 
         return $this;
@@ -450,13 +450,13 @@ class Browser extends DuskBrowser
      */
     protected function waiting(?int $seconds, callable $wait): static
     {
-        $default = $this->page->timeout;
-        $this->page->timeout = ($seconds ?? static::$waitSeconds) * 1000;
+        $default = $this->driverPage->timeout;
+        $this->driverPage->timeout = ($seconds ?? static::$waitSeconds) * 1000;
 
         try {
             $wait();
         } finally {
-            $this->page->timeout = $default;
+            $this->driverPage->timeout = $default;
         }
 
         return $this;

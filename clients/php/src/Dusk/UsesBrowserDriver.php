@@ -37,7 +37,7 @@ trait UsesBrowserDriver
 
             throw $e;
         } finally {
-            $browsers->each(fn (Browser $browser) => $browser->page->release());
+            $browsers->each(fn (Browser $browser) => $browser->driverPage->release());
         }
     }
 
