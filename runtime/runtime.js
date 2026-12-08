@@ -8,9 +8,11 @@
     const FALLBACK_TICK_MS = 16;
     const ANIMATION_EVENTS = ['transitionend', 'transitioncancel', 'animationend', 'animationcancel'];
 
-    const tryQuery = (selector) => {
+    const SCOPE = ' >>> ';
+
+    const tryQuery = (root, selector) => {
         try {
-            return document.querySelector(selector);
+            return root.querySelector(selector);
         } catch {
             return null;
         }
@@ -18,37 +20,67 @@
 
     // Dusk-style lookups, by prefix: "button=Save" (selector, name, value or text, in that order),
     // "link=Docs" (link text) and "field=email" (id, then input, textarea or select name).
-    const findButton = (text) => {
-        const candidates = [...document.querySelectorAll('button, input[type=submit], input[type=button], input[type=reset]')];
+    const findButton = (root, text) => {
+        const candidates = [...root.querySelectorAll('button, input[type=submit], input[type=button], input[type=reset]')];
 
-        return tryQuery(text)
+        return tryQuery(root, text)
             ?? candidates.find((el) => el.name === text)
             ?? candidates.find((el) => el.tagName === 'INPUT' && el.value === text)
             ?? candidates.find((el) => textOf(el).includes(text));
     };
 
-    const findLink = (text) => [...document.querySelectorAll('a')].find((el) => textOf(el).includes(text));
+    const findLink = (root, text) => [...root.querySelectorAll('a')].find((el) => textOf(el).includes(text));
 
-    const findField = (name) => {
+    const findField = (root, name) => {
         const escaped = CSS.escape(name);
 
-        return document.getElementById(name)
-            ?? tryQuery(`input[name="${escaped}"]`)
-            ?? tryQuery(`textarea[name="${escaped}"]`)
-            ?? tryQuery(`select[name="${escaped}"]`)
-            ?? tryQuery(name);
+        return tryQuery(root, `#${escaped}`)
+            ?? tryQuery(root, `input[name="${escaped}"]`)
+            ?? tryQuery(root, `textarea[name="${escaped}"]`)
+            ?? tryQuery(root, `select[name="${escaped}"]`)
+            ?? tryQuery(root, name);
+    };
+
+    const find = (root, selector) => {
+        if (selector.startsWith('button=')) return findButton(root, selector.slice(7));
+        if (selector.startsWith('link=')) return findLink(root, selector.slice(5));
+        if (selector.startsWith('field=')) return findField(root, selector.slice(6));
+
+        return root.querySelector(selector);
+    };
+
+    // "form >>> button=Save" looks for the button inside the first form: how Dusk's with() scopes.
+    const scopeOf = (selector) => {
+        const parts = selector.split(SCOPE);
+        const target = parts.pop();
+        let root = document;
+
+        for (const part of parts) {
+            root = find(root, part);
+
+            if (!root) {
+                return { root: null, target };
+            }
+        }
+
+        return { root, target };
     };
 
     const $ = (selector) => {
-        if (selector.startsWith('button=')) return findButton(selector.slice(7));
-        if (selector.startsWith('link=')) return findLink(selector.slice(5));
-        if (selector.startsWith('field=')) return findField(selector.slice(6));
+        const { root, target } = scopeOf(selector);
 
-        return document.querySelector(selector);
+        return root && (target === '' ? root : find(root, target));
+    };
+
+    const $$ = (selector) => {
+        const { root, target } = scopeOf(selector);
+
+        return root ? [...root.querySelectorAll(target)] : [];
     };
 
     // Resolve with check()'s first truthy value. Re-checks on every DOM mutation and animation end,
-    // with a one-frame fallback tick for changes neither reports (layout, scroll).
+    // with a one-frame fallback tick for changes neither reports (layout, scroll). A timeout of
+    // zero checks once and fails straight away.
     const until = (check, timeout, describe) => new Promise((resolve, reject) => {
         try {
             const value = check();
@@ -58,6 +90,10 @@
             }
         } catch (error) {
             return reject(error);
+        }
+
+        if (timeout <= 0) {
+            return reject(new Error(describe()));
         }
 
         let settled = false;
@@ -193,6 +229,22 @@
             return true;
         },
 
+        // Focuses with the caret after the existing text, where WebDriver types keys.
+        async focusEnd(selector, timeout) {
+            const el = await until(() => editable(selector), timeout, () => `${selector} is not editable`);
+            el.focus();
+
+            if (typeof el.setSelectionRange === 'function' && typeof el.value === 'string') {
+                try {
+                    el.setSelectionRange(el.value.length, el.value.length);
+                } catch {
+                    // Inputs like type=email don't support selection ranges.
+                }
+            }
+
+            return true;
+        },
+
         async text(selector, expected, partial, timeout) {
             await until(() => {
                 const el = $(selector);
@@ -209,9 +261,9 @@
 
         async count(selector, expected, timeout) {
             await until(
-                () => document.querySelectorAll(selector).length === expected,
+                () => $$(selector).length === expected,
                 timeout,
-                () => `${selector} matched ${document.querySelectorAll(selector).length} elements, expected ${expected}`,
+                () => `${selector} matched ${$$(selector).length} elements, expected ${expected}`,
             );
 
             return true;
