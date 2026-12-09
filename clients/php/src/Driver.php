@@ -202,6 +202,7 @@ class Driver
         }
 
         $log = sys_get_temp_dir().DIRECTORY_SEPARATOR.'browser-driver.log';
+        $logged = is_file($log) ? filesize($log) : 0;
 
         $this->process = proc_open($command, [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['file', $log, 'a']], $pipes);
 
@@ -214,7 +215,12 @@ class Driver
         $line = fgets($stdout);
 
         if (! $line || ! str_starts_with($line, 'listening ')) {
-            throw new DriverException("The browser driver failed to start. See {$log}.");
+            proc_close($this->process);
+            $this->process = null;
+
+            $reason = trim((string) file_get_contents($log, offset: $logged));
+
+            throw new DriverException('The browser driver failed to start'.($reason !== '' ? ": {$reason}" : '').". The full log is in {$log}.");
         }
 
         [$address, $daemon] = explode(' ', trim(substr($line, strlen('listening '))), 2) + [1 => 'an older driverd'];

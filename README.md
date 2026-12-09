@@ -8,45 +8,150 @@ Browser Driver is a drop-in replacement for ChromeDriver and WebDriver in Dusk, 
 - **Nothing extra to install:** no ChromeDriver, no `npm install playwright`, only the Chrome you already have
 - **One line to switch on, one env var to switch back**
 
-| Suite | Before | On the driver |
+| Suite | Before | With Browser Driver |
 | --- | --- | --- |
 | Dusk, 36 tests (WebDriver) | 25.0 s | 12.3 s |
 | Pest browser plugin's own suite, 237 tests (Playwright) | 246 s | 196 s |
 | A typical quick Pest browser test, median | 0.32 s | 0.14 s |
 
-## Install
+- [Getting started with Pest](#getting-started-with-pest)
+- [Getting started with Dusk](#getting-started-with-dusk)
+- [GitHub Actions](#github-actions)
+- [Configuration](#configuration)
+- [Troubleshooting](#troubleshooting)
+- [Compatibility](#compatibility)
+
+## Requirements
+
+- PHP 8.3 or newer (PHP 8.4 or newer for Pest's browser plugin)
+- Google Chrome or Chromium, on the machine that runs the tests
+
+## Getting started with Pest
+
+**1. Install the package** next to Pest's browser plugin:
+
+```bash
+composer require --dev pestphp/pest-plugin-browser jackbayliss/browser-driver
+```
+
+**2. Switch it on.** Make this the first line of `tests/Pest.php`:
+
+```php
+<?php
+
+BrowserDriver\Pest\BrowserDriver::use();
+
+pest()->extend(Tests\TestCase::class)->in('Feature', 'Browser');
+```
+
+**3. Run your tests** as usual:
+
+```bash
+vendor/bin/pest
+```
+
+That's everything. Skip Pest's `npm install playwright` and `npx playwright install` steps, because nothing here needs Node.
+
+A browser test looks exactly as it does in Pest's documentation:
+
+```php
+it('signs in', function () {
+    visit('/login')
+        ->type('email', 'taylor@laravel.com')
+        ->type('password', 'password')
+        ->press('Sign in')
+        ->assertSee('Dashboard');
+});
+```
+
+## Getting started with Dusk
+
+**1. Install the package** in an app that already uses Dusk:
 
 ```bash
 composer require --dev jackbayliss/browser-driver
 ```
 
-You need Chrome or Chromium, which most machines and every GitHub-hosted runner already have. The driver finds it, and downloads its own daemon the first time it runs.
-
-### Pest
-
-Make this the first line of `tests/Pest.php`:
-
-```php
-BrowserDriver\Pest\BrowserDriver::use();
-```
-
-That's it. You don't need `npm install playwright` or `npx playwright install`.
-
-### Dusk
-
-Add the trait to `tests/DuskTestCase.php`:
+**2. Switch it on.** Add the trait to `tests/DuskTestCase.php`:
 
 ```php
 abstract class DuskTestCase extends BaseTestCase
 {
     use \BrowserDriver\Dusk\UsesBrowserDriver;
+
+    // ...
+}
 ```
 
-You don't need ChromeDriver either. The trait skips starting it.
+**3. Run your tests** as usual:
 
-### Switching back
+```bash
+php artisan dusk
+```
 
-To compare the two, or work around a problem, set `BROWSER_DRIVER=playwright` for Pest or `BROWSER_DRIVER=webdriver` for Dusk. Your tests then run exactly as they did before.
+You no longer need ChromeDriver, nor `php artisan dusk:chrome-driver`. The trait skips starting it, and the `driver()` method in your `DuskTestCase` is no longer used.
+
+## Switching back
+
+Set one environment variable and your tests run exactly as they did before:
+
+```bash
+BROWSER_DRIVER=playwright vendor/bin/pest    # Pest
+BROWSER_DRIVER=webdriver php artisan dusk    # Dusk
+```
+
+This is useful for comparing the two, or for working around a problem while it's fixed. Please [open an issue](https://github.com/jackbayliss/browser-driver/issues) if you need it.
+
+## GitHub Actions
+
+The Chrome on GitHub's runners is enough, so a workflow needs nothing new:
+
+```yaml
+- run: composer install
+- run: vendor/bin/pest    # or: php artisan dusk
+```
+
+Add the action to keep the driver in the Actions cache, or to pin the Chrome version:
+
+```yaml
+name: Browser tests
+
+on: [push, pull_request]
+
+jobs:
+  browser:
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.4'
+
+      - uses: jackbayliss/browser-driver@v0
+        # with:
+        #   chrome: stable    # or beta, canary, or a version such as 131
+
+      - run: composer install --no-interaction --prefer-dist
+
+      - run: vendor/bin/pest    # or start your app and run: php artisan dusk
+```
+
+| Input | Default | What it does |
+| --- | --- | --- |
+| `chrome` | the runner's Chrome | A Chrome to install and test with: `stable`, `beta`, `dev`, `canary` or a version number. |
+| `cache` | `true` | Keep the downloaded driver in the Actions cache. |
+
+### Other CI services and Docker
+
+Install Chrome or Chromium in the image that runs your tests. For example, on Debian or Ubuntu:
+
+```bash
+apt-get install -y chromium
+```
+
+Containers that run as root are handled for you. To bake the driver into an image, run `vendor/bin/browser-driver install` after `composer install`. It downloads the driver and prints where it's kept.
 
 ## Configuration
 
@@ -54,57 +159,65 @@ Everything is optional. Each setting is an environment variable, so `.env`, `php
 
 | Variable | Default | What it does |
 | --- | --- | --- |
-| `BROWSER_DRIVER_HEADED` | `false` | Show the browser window. |
-| `BROWSER_DRIVER_CHROME` | found for you | The Chrome or Chromium to run. `CHROME_PATH` is also honoured. |
+| `BROWSER_DRIVER_HEADED` | `false` | Show the browser window while tests run. |
+| `BROWSER_DRIVER_CHROME` | found for you | The Chrome or Chromium to run. `CHROME_PATH` works too. |
 | `BROWSER_DRIVER_CHROME_ARGS` | | Extra Chrome flags, separated by spaces. |
 | `BROWSER_DRIVER_WINDOW` | `1920,1080` | The window size. |
-| `BROWSER_DRIVER_POOL` | `2` | How many pages to keep warm, ready for the next test. |
+| `BROWSER_DRIVER_POOL` | `2` | How many pages to keep warm for the next test. |
 | `BROWSER_DRIVER_ANIMATION_SPEED` | `1` | Play CSS animations and transitions this many times faster. Their end events still fire. |
-| `BROWSER_DRIVER_BINARY` | downloaded | A `driverd` to use instead of the release download. |
-| `BROWSER_DRIVER_CACHE` | your cache directory | Where downloaded daemons are kept. |
-| `BROWSER_DRIVER_DOWNLOAD_URL` | GitHub releases | A mirror to download daemons from. |
+| `BROWSER_DRIVER_BINARY` | downloaded | A `driverd` binary to use instead of the release download. |
+| `BROWSER_DRIVER_CACHE` | your cache folder | Where the downloaded driver is kept. |
+| `BROWSER_DRIVER_DOWNLOAD_URL` | GitHub releases | A mirror to download the driver from. |
 
-## Continuous integration
+For example, to watch a test run:
 
-On GitHub Actions, `composer install` and your usual test command are all you need:
-
-```yaml
-- run: composer install
-- run: vendor/bin/pest
+```bash
+BROWSER_DRIVER_HEADED=1 vendor/bin/pest --filter="signs in"
 ```
 
-The daemon is about 5 MB and is fetched once per version. To keep it in your cache, or to bake it into a Docker image, run `vendor/bin/browser-driver install` and cache the directory it prints.
+## Troubleshooting
+
+**"Could not start Chrome".** No Chrome was found. Install Google Chrome or Chromium, or set `BROWSER_DRIVER_CHROME` to the browser's full path.
+
+**"Could not download …".** The driver is downloaded from GitHub the first time it runs. Behind a firewall, download `driverd-<platform>` from the [releases page](https://github.com/jackbayliss/browser-driver/releases) yourself and set `BROWSER_DRIVER_BINARY` to it. You can also host the releases on a mirror and set `BROWSER_DRIVER_DOWNLOAD_URL`.
+
+**"The browser driver is driverd/x, but this client needs driverd/y".** A cached driver is from another version. Run `vendor/bin/browser-driver install --force`.
+
+**Something else.** The error message includes the reason. The full log is in `browser-driver.log` in your system's temp folder.
 
 ## Compatibility
 
-- Chrome and Chromium only. A Pest test that asks for Firefox or Safari runs in Chrome.
-- PHP 8.3+ for Dusk, and PHP 8.4+ for Pest's browser plugin 4.x and 5.x.
-- Linux (x64 and arm64), macOS (Intel and Apple silicon) and Windows.
-- Pest's `--trace` runs, but no Playwright trace is saved.
+| | |
+| --- | --- |
+| Test frameworks | Laravel Dusk; Pest's browser plugin 4.x and 5.x |
+| Browsers | Google Chrome and Chromium. A Pest test that asks for Firefox or Safari runs in Chrome. |
+| Systems | Linux (x64, arm64), macOS (Intel, Apple silicon), Windows (x64) |
+| Not supported | Pest's `--trace` runs, but no Playwright trace file is saved. |
 
-Every push runs Pest's own browser test suite on the driver, plus brand-new Laravel apps with Dusk and with Pest on Linux, macOS and Windows. A nightly run catches new Pest, Dusk, Laravel and Chrome releases.
+Every change is tested against Pest's own browser test suite, and against brand-new Laravel apps with Dusk and with Pest on Linux, macOS and Windows. A nightly run catches new releases of Pest, Dusk, Laravel and Chrome.
 
-## Why it's fast
+## How it's so fast
 
-- **One hop.** CDP goes straight to Chrome over a single websocket. Independent commands go out together in one round trip.
+- **One hop.** CDP goes straight to Chrome over a single websocket, and independent commands go out together in one round trip.
 - **Waits run in the page.** A `MutationObserver`, plus animation-end events, resolves a wait the moment its condition holds, with no polling over the wire.
-- **Actionability in one call.** Visible, enabled, not animating and not covered are all checked in the page. The click then goes out as trusted mouse events.
-- **Recycled pages.** A finished page is frozen, its cookies, storage and emulation are reset, and the page is reused. It keeps a warm renderer and HTTP cache, whereas a new browser context costs over 150 ms per test on Windows.
-- **Batches.** A chain of steps can run in one round trip.
+- **Actionability in one call.** Visible, enabled, not animating and not covered are all checked inside the page before a click, which then goes out as trusted mouse events.
+- **Recycled pages.** A finished page is frozen, its cookies, storage and settings are reset, and the page is reused. It keeps a warm renderer and HTTP cache, whereas a new browser context costs over 150 ms per test on Windows.
 
 ## Contributing
 
+Read [CLAUDE.md](CLAUDE.md) first: it holds the rules every change follows, whoever or whatever writes it.
+
 ```
 crates/core     launches Chrome, speaks CDP, pools and recycles pages
-crates/driverd  the daemon clients talk to (newline-delimited JSON over TCP)
-runtime/        JS injected into every page: waits, actionability, Playwright's selector engines
-protocol/       the wire protocol
-clients/php     the PHP client, with the Dusk and Pest adapters
+crates/driverd  the daemon the PHP client talks to (newline-delimited JSON over TCP)
+runtime/        JavaScript injected into every page: waits, actionability, Playwright's selector engines
+clients/php     the PHP package, with the Dusk and Pest adapters
+action.yml      the GitHub Action
 ```
 
 ```bash
-cargo build --release                         # the PHP client uses target/release/driverd when it's there
-cargo test && cargo clippy --all-targets      # Rust
+cargo build --release                       # the PHP client uses target/release/driverd when it's there
+cargo test && cargo clippy --all-targets    # Rust
 cd clients/php && composer update && vendor/bin/pest
 ```
 

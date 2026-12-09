@@ -172,6 +172,11 @@ jobs:
         with:
           path: browser-driver
 
+      # The action users add to their own workflows. One job also has it install Chrome.
+      - uses: ./browser-driver
+        with:
+          chrome: ${{ matrix.os == 'ubuntu-latest' && matrix.stack == 'pest' && 'stable' || '' }}
+
       - uses: shivammathur/setup-php@v2
         with:
           php-version: '8.4'

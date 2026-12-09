@@ -44,7 +44,7 @@ Pages are reused between tests, so anything a test can change on a page has to b
 ## Versions and releases
 
 - There is one version. It's `[workspace.package] version` in `Cargo.toml`, and `Driver::VERSION` in `clients/php/src/Driver.php` must match it (a test checks). The client refuses a daemon of another version.
-- To release: bump both, commit, then tag `vX.Y.Z`. The release workflow checks the tag, builds driverd for every platform and attaches the binaries plus `checksums.txt`. The client downloads the binary for its own version.
+- To release: bump both, commit, then tag `vX.Y.Z`. The release workflow checks the tag, builds driverd for every platform and attaches the binaries plus `checksums.txt`. The client downloads the binary for its own version. The workflow also moves the major tag (`v0`, `v1`...) that `uses: jackbayliss/browser-driver@v0` follows, so never tag a release that isn't ready for every action user.
 - Wire protocol changes need a version bump, because old clients and new daemons must not meet silently.
 
 ## Tests

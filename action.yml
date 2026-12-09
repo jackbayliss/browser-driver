@@ -1,0 +1,52 @@
+name: Browser Driver
+description: Run Laravel Dusk and Pest browser tests up to 2× faster. Caches the driver between runs, and can pin the Chrome version.
+author: jackbayliss
+
+branding:
+  icon: zap
+  color: orange
+
+inputs:
+  chrome:
+    description: >-
+      The Chrome to test with. Leave empty to use the Chrome already on the runner. Or give a
+      version to install: stable, beta, dev, canary, or a number such as 131.
+    default: ''
+  cache:
+    description: Keep the downloaded driver in the Actions cache, so later runs skip the download.
+    default: 'true'
+
+outputs:
+  chrome-path:
+    description: The Chrome the tests will run, when the action installed one.
+    value: ${{ steps.chrome.outputs.chrome-path }}
+
+runs:
+  using: composite
+  steps:
+    - name: Install Chrome ${{ inputs.chrome }}
+      id: chrome
+      if: inputs.chrome != ''
+      uses: browser-actions/setup-chrome@v2
+      with:
+        chrome-version: ${{ inputs.chrome }}
+        install-dependencies: true
+
+    - name: Point Browser Driver at its cache and Chrome
+      shell: bash
+      env:
+        CHROME: ${{ steps.chrome.outputs.chrome-path }}
+      run: |
+        echo "BROWSER_DRIVER_CACHE=$RUNNER_TEMP/browser-driver" >> "$GITHUB_ENV"
+        if [ -n "$CHROME" ]; then
+          echo "BROWSER_DRIVER_CHROME=$CHROME" >> "$GITHUB_ENV"
+        fi
+
+    # The driver downloads itself on the first test, and the cache is saved when the job ends.
+    - name: Cache the driver
+      if: inputs.cache == 'true'
+      uses: actions/cache@v6
+      with:
+        path: ${{ runner.temp }}/browser-driver
+        key: browser-driver-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('**/composer.lock') }}
+        restore-keys: browser-driver-${{ runner.os }}-${{ runner.arch }}-
