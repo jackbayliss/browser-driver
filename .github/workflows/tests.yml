@@ -175,7 +175,7 @@ jobs:
       - uses: shivammathur/setup-php@v2
         with:
           php-version: '8.4'
-          extensions: gd, fileinfo, pdo_sqlite
+          extensions: gd, fileinfo, pdo_sqlite, sockets, zip
           coverage: none
 
       # No Node, no Playwright and no ChromeDriver: only the Chrome already on the runner.
