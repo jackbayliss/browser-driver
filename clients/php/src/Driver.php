@@ -29,6 +29,13 @@ class Driver
     protected $socket = null;
 
     /**
+     * The connection to the daemon when it's async (amphp), and a reader over it for whole lines.
+     */
+    protected ?\Amp\Socket\Socket $connection = null;
+
+    protected ?\Amp\ByteStream\BufferedReader $reader = null;
+
+    /**
      * The id of the last request sent.
      */
     protected int $lastId = 0;
@@ -36,8 +43,9 @@ class Driver
     /**
      * Start the daemon and connect to it.
      *
-     * Options: binary, headed, pool, animationSpeed, window, chrome. Each falls back to its
-     * BROWSER_DRIVER_* environment variable.
+     * Options: binary, headed, pool, animationSpeed, window, chrome, async. Each falls back to its
+     * BROWSER_DRIVER_* environment variable. With async, the connection runs on amphp's event loop,
+     * so an HTTP server in the same process keeps serving the browser while a command is waiting.
      */
     public function __construct(array $options = [])
     {
@@ -72,15 +80,7 @@ class Driver
             JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR,
         )."\n";
 
-        for ($written = 0; $written < strlen($request); $written += $bytes) {
-            if (! $bytes = fwrite($this->socket, substr($request, $written))) {
-                throw new DriverException('Lost the connection to the browser driver.');
-            }
-        }
-
-        if (($line = fgets($this->socket)) === false) {
-            throw new DriverException('Lost the connection to the browser driver.');
-        }
+        $line = $this->connection ? $this->exchangeAsync($request) : $this->exchange($request);
 
         $response = json_decode($line, true, flags: JSON_THROW_ON_ERROR);
 
@@ -92,10 +92,45 @@ class Driver
     }
 
     /**
+     * Send a request line and read the reply line, blocking.
+     */
+    protected function exchange(string $request): string
+    {
+        for ($written = 0; $written < strlen($request); $written += $bytes) {
+            if (! $bytes = fwrite($this->socket, substr($request, $written))) {
+                throw new DriverException('Lost the connection to the browser driver.');
+            }
+        }
+
+        if (($line = fgets($this->socket)) === false) {
+            throw new DriverException('Lost the connection to the browser driver.');
+        }
+
+        return $line;
+    }
+
+    /**
+     * Send a request line and read the reply line, suspending rather than blocking.
+     */
+    protected function exchangeAsync(string $request): string
+    {
+        try {
+            $this->connection->write($request);
+
+            return $this->reader->readUntil("\n");
+        } catch (\Throwable $exception) {
+            throw new DriverException('Lost the connection to the browser driver.', previous: $exception);
+        }
+    }
+
+    /**
      * Stop the daemon, and Chrome with it.
      */
     public function stop(): void
     {
+        $this->connection?->close();
+        $this->connection = $this->reader = null;
+
         if (is_resource($this->socket)) {
             fclose($this->socket);
         }
@@ -154,12 +189,19 @@ class Driver
 
         $address = trim(substr($line, strlen('listening ')));
 
+        register_shutdown_function($this->stop(...));
+
+        if ($options['async'] ?? false) {
+            $this->connection = \Amp\Socket\connect("tcp://{$address}", (new \Amp\Socket\ConnectContext)->withTcpNoDelay());
+            $this->reader = new \Amp\ByteStream\BufferedReader($this->connection);
+
+            return;
+        }
+
         $this->socket = stream_socket_client(
             "tcp://{$address}", $errorCode, $errorMessage, 5, STREAM_CLIENT_CONNECT,
             stream_context_create(['socket' => ['tcp_nodelay' => true]]),
         ) ?: throw new DriverException("Could not connect to the browser driver at {$address}: {$errorMessage}");
-
-        register_shutdown_function($this->stop(...));
     }
 
     /**

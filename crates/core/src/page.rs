@@ -1,6 +1,6 @@
 use std::collections::HashSet;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, LazyLock, Mutex};
 use std::time::Duration;
 
 use anyhow::{Context as _, Result, anyhow, bail};
@@ -13,7 +13,11 @@ use tokio::time::timeout;
 use crate::connection::Connection;
 use crate::keys::{self, Keys};
 
-const RUNTIME: &str = include_str!("../../../runtime/runtime.js");
+/// The script injected into every page: the core runtime, with its Playwright half (for the Pest
+/// adapter) spliced in where runtime.js marks the place.
+static RUNTIME: LazyLock<String> = LazyLock::new(|| {
+    include_str!("../../../runtime/runtime.js").replacen("/* @playwright */", include_str!("../../../runtime/playwright.js"), 1)
+});
 
 /// Errors that mean the page navigated underneath a command, rather than the command failing.
 const NAVIGATION_ERRORS: &[&str] = &[
@@ -128,8 +132,8 @@ impl Page {
         let session = Some(&*session_id);
         tokio::try_join!(
             connection.call(session, "Page.enable", json!({})),
-            connection.call(session, "Page.addScriptToEvaluateOnNewDocument", json!({ "source": RUNTIME })),
-            connection.call(session, "Runtime.evaluate", json!({ "expression": RUNTIME })),
+            connection.call(session, "Page.addScriptToEvaluateOnNewDocument", json!({ "source": &*RUNTIME })),
+            connection.call(session, "Runtime.evaluate", json!({ "expression": &*RUNTIME })),
             connection.call(session, "Animation.enable", json!({})),
             connection.call(session, "Animation.setPlaybackRate", json!({ "playbackRate": animation_speed })),
         )?;

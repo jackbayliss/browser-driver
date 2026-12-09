@@ -166,13 +166,23 @@
         return { root, target };
     };
 
+    /* @playwright */
+
     const $ = (selector) => {
+        if (isPlaywright(selector)) {
+            return playwright$(selector);
+        }
+
         const { root, target } = scopeOf(selector);
 
         return root && (target === '' ? root : find(root, target));
     };
 
     const $$ = (selector) => {
+        if (isPlaywright(selector)) {
+            return playwrightAll(selector.replace(/^pw!?=/, ''));
+        }
+
         const { root, target } = scopeOf(selector);
 
         return root ? [...root.querySelectorAll(target)] : [];
@@ -638,6 +648,8 @@
 
             return true;
         },
+
+        ...playwrightApi,
 
         async batch(steps, timeout) {
             for (const [index, step] of steps.entries()) {
