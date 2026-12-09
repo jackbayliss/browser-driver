@@ -1,8 +1,12 @@
-# browser-driver
+# Browser Driver: faster Laravel Dusk and Pest browser tests
 
-Run your Laravel Dusk and Pest browser tests about twice as fast, without changing them.
+Run your **Laravel Dusk** and **Pest browser tests** up to twice as fast, without changing a single test.
 
-A small Rust daemon drives Chrome over CDP directly, with no WebDriver, Node or Playwright in between. Your tests keep the API they already use: Dusk's `Browser`, or Pest's `visit()`.
+Browser Driver is a drop-in replacement for ChromeDriver and WebDriver in Dusk, and for Playwright in Pest's browser plugin. A small Rust daemon drives Chrome directly over the Chrome DevTools Protocol (CDP), so there's no Selenium, Node.js or Playwright in between. Your tests keep the API they already use: Dusk's `Browser`, or Pest's `visit()`.
+
+- **Up to 2× faster** end-to-end tests on Linux, macOS and Windows
+- **Nothing extra to install:** no ChromeDriver, no `npm install playwright`, only the Chrome you already have
+- **One line to switch on, one env var to switch back**
 
 | Suite | Before | On the driver |
 | --- | --- | --- |
