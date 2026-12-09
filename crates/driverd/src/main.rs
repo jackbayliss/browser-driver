@@ -2,6 +2,8 @@
 //!
 //! Protocol v0: newline-delimited JSON. Each request is `{"id": 1, "cmd": "goto", "page": "p1", ...}`
 //! and gets exactly one reply, `{"id": 1, "ok": true, "value": ...}` or `{"id": 1, "ok": false, "error": "..."}`.
+//! A reply to a page's command also carries `"reports": [...]`: the strings the page has passed to
+//! `__driverReport()` since its last reply, when there are any.
 //! On start the daemon prints `listening 127.0.0.1:<port>` on stdout. It exits when stdin closes,
 //! so it never outlives the process that started it.
 
@@ -69,18 +71,24 @@ async fn serve(browser: Arc<Browser>, stream: TcpStream) {
     let mut next_page = 0u64;
 
     while let Ok(Some(line)) = lines.next_line().await {
-        let (id, reply) = match serde_json::from_str::<Map<String, Value>>(&line) {
+        let (id, page, reply) = match serde_json::from_str::<Map<String, Value>>(&line) {
             Ok(request) => {
                 let id = request.get("id").cloned().unwrap_or(Value::Null);
-                (id, handle(&browser, &mut pages, &mut next_page, request).await)
+                let page = request.get("page").and_then(Value::as_str).map(str::to_owned);
+                (id, page, handle(&browser, &mut pages, &mut next_page, request).await)
             }
-            Err(error) => (Value::Null, Err(error.into())),
+            Err(error) => (Value::Null, None, Err(error.into())),
         };
 
-        let response = match reply {
+        let mut response = match reply {
             Ok(value) => json!({ "id": id, "ok": true, "value": value }),
             Err(error) => json!({ "id": id, "ok": false, "error": format!("{error:#}") }),
         };
+
+        // What the page reported since the last reply rides along with this one.
+        if let Some(reports) = page.and_then(|page| pages.get(&page)).map(Page::take_reports).filter(|reports| !reports.is_empty()) {
+            response["reports"] = json!(reports);
+        }
 
         let mut bytes = response.to_string().into_bytes();
         bytes.push(b'\n');

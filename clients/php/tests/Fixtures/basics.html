@@ -1,0 +1,15 @@
+<!DOCTYPE html>
+<html>
+<head><title>Basics</title></head>
+<body>
+    <h1 id="heading">Hello, driver</h1>
+    <a id="next" href="/second.html">Go to second</a>
+    <button id="later" onclick="setTimeout(() => document.body.insertAdjacentHTML('beforeend', '<p id=late>Arrived late</p>'), 250)">Later</button>
+    <button id="counter" onclick="this.textContent = Number(this.textContent) + 1">0</button>
+    <div id="menu" oncontextmenu="event.preventDefault(); this.textContent = 'Right clicked'">Menu</div>
+    <div id="double" ondblclick="this.textContent = 'Double clicked'">Double</div>
+    <div id="modifiers" onclick="this.textContent = event.shiftKey ? 'With shift' : 'Without shift'">Modifiers</div>
+    <ul><li>One</li><li>Two</li><li>Three</li></ul>
+    <p id="hidden" style="display: none">Hidden</p>
+</body>
+</html>

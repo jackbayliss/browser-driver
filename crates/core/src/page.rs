@@ -1,5 +1,5 @@
 use std::collections::{HashMap, HashSet};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::{Arc, LazyLock, Mutex};
 use std::time::Duration;
 
@@ -26,6 +26,10 @@ const NAVIGATION_ERRORS: &[&str] = &[
     "Inspected target navigated or closed",
     "driver runtime missing",
 ];
+
+/// The function every frame of a page can call to send the driver a string, which it keeps for
+/// the client to collect with take_reports(), even across navigations.
+pub const REPORT_BINDING: &str = "__driverReport";
 
 /// The error Chrome gives for an execution context that's gone, as a frame's is when it navigates.
 const STALE_CONTEXT: &str = "Cannot find context with specified id";
@@ -114,12 +118,17 @@ pub struct Page {
     url: Arc<Mutex<String>>,
     origins: Arc<Mutex<HashSet<String>>>,
     frozen: AtomicBool,
+    /// The first history entry that belongs to this test. Before it is about:blank on a new page,
+    /// or the last test's frozen document on a recycled one, and neither should come back.
+    history_start: AtomicI64,
     /// The JavaScript dialog (alert, confirm, prompt) open on the page, as Chrome announced it.
     dialog: watch::Receiver<Option<Value>>,
     listener: JoinHandle<()>,
     timeout_ms: u64,
-    /// The main-world execution context of each child frame commands have run in, by frame id.
-    contexts: Mutex<HashMap<String, i64>>,
+    /// The main-world execution context of every frame, by frame id, kept up to date from events.
+    contexts: watch::Receiver<HashMap<String, i64>>,
+    /// What the page sent through the report binding, not yet collected.
+    reports: Arc<Mutex<Vec<String>>>,
 }
 
 impl Page {
@@ -139,7 +148,8 @@ impl Page {
 
         let (state, load) = watch::channel(LoadState::default());
         let (dialog_state, dialog) = watch::channel(None);
-        let (url, origins) = (Arc::default(), Arc::default());
+        let (url, origins, reports) = (Arc::default(), Arc::default(), Arc::default());
+        let (frame_contexts, contexts) = watch::channel(HashMap::new());
         let listener = tokio::spawn(track_loads(
             connection.events(),
             session_id.clone(),
@@ -148,6 +158,8 @@ impl Page {
             dialog_state,
             Arc::clone(&url),
             Arc::clone(&origins),
+            Arc::clone(&reports),
+            frame_contexts,
         ));
 
         let session = Some(&*session_id);
@@ -157,6 +169,8 @@ impl Page {
             connection.call(session, "Runtime.evaluate", json!({ "expression": &*RUNTIME })),
             connection.call(session, "Animation.enable", json!({})),
             connection.call(session, "Animation.setPlaybackRate", json!({ "playbackRate": animation_speed })),
+            connection.call(session, "Runtime.enable", json!({})),
+            connection.call(session, "Runtime.addBinding", json!({ "name": REPORT_BINDING })),
         )?;
 
         Ok(Self {
@@ -168,10 +182,12 @@ impl Page {
             url,
             origins,
             frozen: AtomicBool::new(false),
+            history_start: AtomicI64::new(1),
             dialog,
             listener,
             timeout_ms: 5_000,
-            contexts: Mutex::default(),
+            contexts,
+            reports,
         })
     }
 
@@ -187,7 +203,9 @@ impl Page {
         let navigate = self.call("Page.navigate", json!({ "url": url }));
 
         // A recycled page was frozen on its last document; thaw it in the same round trip as the navigation.
-        let result = if self.frozen.swap(false, Ordering::Relaxed) {
+        let thawing = self.frozen.swap(false, Ordering::Relaxed);
+
+        let result = if thawing {
             tokio::try_join!(self.call("Emulation.setScriptExecutionDisabled", json!({ "value": false })), navigate)?.1
         } else {
             navigate.await?
@@ -200,6 +218,13 @@ impl Page {
         timeout(self.timeout(), load.wait_for(|state| state.loads > before && !state.loading))
             .await
             .with_context(|| format!("timed out waiting for {url} to load"))??;
+
+        // The frozen document stays behind in history, unless this visit was to the same URL,
+        // which takes over its entry. Either way, this test's history starts here.
+        if thawing {
+            let history = self.call("Page.getNavigationHistory", json!({})).await?;
+            self.history_start.store(history["currentIndex"].as_i64().unwrap_or(1), Ordering::Relaxed);
+        }
 
         Ok(())
     }
@@ -330,9 +355,9 @@ impl Page {
         self.travel(1).await
     }
 
-    /// Moves through history. Entry 0 is what the page showed before this test's first visit (a
-    /// recycled page keeps the last test's frozen document there), so going back to it shows a
-    /// blank page instead, as a fresh browser would. Going past either end does nothing.
+    /// Moves through history. Entries before this test's first visit (about:blank, or the last
+    /// test's frozen document on a recycled page) show a blank page instead, as a fresh browser
+    /// would. Going past either end does nothing.
     async fn travel(&self, delta: i64) -> Result<()> {
         let history = self.call("Page.getNavigationHistory", json!({})).await?;
         let index = history["currentIndex"].as_i64().unwrap_or_default() + delta;
@@ -341,7 +366,7 @@ impl Page {
             return Ok(());
         };
 
-        if index == 0 {
+        if index < self.history_start.load(Ordering::Relaxed) {
             return self.goto("about:blank").await;
         }
 
@@ -443,6 +468,11 @@ impl Page {
         }
     }
 
+    /// Everything the page has sent through the report binding since the last time, oldest first.
+    pub fn take_reports(&self) -> Vec<String> {
+        std::mem::take(&mut *self.reports.lock().unwrap())
+    }
+
     /// The open JavaScript dialog: its type, message and default prompt text, or None.
     pub fn dialog(&self) -> Option<Value> {
         self.dialog.borrow().clone()
@@ -514,6 +544,7 @@ impl Page {
     /// context was looked up is looked up again.
     pub async fn evaluate_in(&self, frame: Option<&str>, expression: &str) -> Result<Value> {
         let mut params = json!({ "expression": expression, "awaitPromise": true, "returnByValue": true });
+        let deadline = tokio::time::Instant::now() + self.timeout();
 
         let result = loop {
             if let Some(frame) = frame {
@@ -523,8 +554,9 @@ impl Page {
             match self.unless_dialog(self.call("Runtime.evaluate", params.clone())).await {
                 Ok(Some(result)) => break result,
                 Ok(None) => return Ok(Value::Null),
-                Err(error) if frame.is_some() && error.to_string().contains(STALE_CONTEXT) => {
-                    self.contexts.lock().unwrap().remove(frame.unwrap_or_default());
+                // The frame navigated: its next context is on its way.
+                Err(error) if frame.is_some() && error.to_string().contains(STALE_CONTEXT) && tokio::time::Instant::now() < deadline => {
+                    tokio::time::sleep(Duration::from_millis(5)).await;
                 }
                 Err(error) => return Err(error),
             }
@@ -536,48 +568,15 @@ impl Page {
         }
     }
 
-    /// The id of a child frame's main-world execution context, once it has one. Chrome lists every
-    /// context when Runtime is enabled, so it's switched on just long enough to hear them.
+    /// The id of a frame's main-world execution context, once it has one.
     async fn context_of(&self, frame: &str) -> Result<i64> {
-        if let Some(id) = self.contexts.lock().unwrap().get(frame) {
-            return Ok(*id);
-        }
+        let mut contexts = self.contexts.clone();
 
-        let mut events = self.connection.events();
-        self.call("Runtime.enable", json!({})).await?;
+        let found = timeout(self.timeout(), contexts.wait_for(|contexts| contexts.contains_key(frame)))
+            .await
+            .with_context(|| format!("timed out waiting for frame {frame} to load"))??;
 
-        let found = timeout(self.timeout(), async {
-            loop {
-                let event = match events.recv().await {
-                    Ok(event) => event,
-                    Err(broadcast::error::RecvError::Lagged(_)) => continue,
-                    Err(broadcast::error::RecvError::Closed) => bail!("the connection to Chrome closed"),
-                };
-
-                if event.method != "Runtime.executionContextCreated" || event.session_id.as_deref() != Some(&*self.session_id) {
-                    continue;
-                }
-
-                let context = &event.params["context"];
-                let aux = &context["auxData"];
-
-                if aux["isDefault"].as_bool() != Some(true) {
-                    continue;
-                }
-
-                let (Some(id), Some(owner)) = (context["id"].as_i64(), aux["frameId"].as_str()) else { continue };
-                self.contexts.lock().unwrap().insert(owner.to_owned(), id);
-
-                if owner == frame {
-                    return Ok(id);
-                }
-            }
-        })
-        .await;
-
-        let _ = self.call("Runtime.disable", json!({})).await;
-
-        found.with_context(|| format!("timed out waiting for frame {frame} to load"))?
+        Ok(found[frame])
     }
 
     /// The id of the frame shown by an iframe (or frame) element, found in the given frame.
@@ -648,7 +647,7 @@ impl Page {
             self.reset_emulation(),
         )?;
         self.frozen.store(true, Ordering::Relaxed);
-        self.contexts.lock().unwrap().clear();
+        self.reports.lock().unwrap().clear();
 
         let origins: Vec<String> = self.origins.lock().unwrap().drain().collect();
         let clear_origins = futures_util::future::try_join_all(origins.iter().map(|origin| {
@@ -661,7 +660,8 @@ impl Page {
     }
 
     /// Undoes every override a test can set through the driver or CDP: viewport, locale, timezone,
-    /// media, geolocation, user agent and permissions, so the next test sees a plain browser.
+    /// media, geolocation, user agent, touch, network conditions and permissions, so the next test
+    /// sees a plain browser.
     async fn reset_emulation(&self) -> Result<Value> {
         tokio::try_join!(
             self.call("Emulation.clearDeviceMetricsOverride", json!({})),
@@ -671,6 +671,10 @@ impl Page {
             self.call("Emulation.clearGeolocationOverride", json!({})),
             self.call("Emulation.setUserAgentOverride", json!({ "userAgent": "" })),
             self.call("Emulation.setTouchEmulationEnabled", json!({ "enabled": false })),
+            async {
+                self.call("Network.emulateNetworkConditions", json!({ "offline": false, "latency": 0, "downloadThroughput": -1, "uploadThroughput": -1 })).await?;
+                self.call("Network.disable", json!({})).await
+            },
             self.connection.call(None, "Browser.resetPermissions", json!({ "browserContextId": self.context_id })),
         )?;
 
@@ -738,6 +742,8 @@ async fn track_loads(
     dialog: watch::Sender<Option<Value>>,
     url: Arc<Mutex<String>>,
     origins: Arc<Mutex<HashSet<String>>>,
+    reports: Arc<Mutex<Vec<String>>>,
+    contexts: watch::Sender<HashMap<String, i64>>,
 ) {
     loop {
         let event = match events.recv().await {
@@ -776,6 +782,25 @@ async fn track_loads(
             "Page.navigatedWithinDocument" if event.params["frameId"] == main_frame_id.as_str() => {
                 *url.lock().unwrap() = event.params["url"].as_str().unwrap_or_default().to_owned();
                 state.send_modify(|state| state.within_document += 1);
+            }
+            "Runtime.executionContextCreated" => {
+                let context = &event.params["context"];
+
+                if let (Some(id), Some(frame), Some(true)) =
+                    (context["id"].as_i64(), context.pointer("/auxData/frameId").and_then(Value::as_str), context.pointer("/auxData/isDefault").and_then(Value::as_bool))
+                {
+                    contexts.send_modify(|contexts| {
+                        contexts.insert(frame.to_owned(), id);
+                    });
+                }
+            }
+            "Runtime.executionContextDestroyed" => {
+                let id = event.params["executionContextId"].as_i64();
+                contexts.send_modify(|contexts| contexts.retain(|_, context| Some(*context) != id));
+            }
+            "Runtime.executionContextsCleared" => contexts.send_modify(HashMap::clear),
+            "Runtime.bindingCalled" if event.params["name"] == REPORT_BINDING => {
+                reports.lock().unwrap().push(event.params["payload"].as_str().unwrap_or_default().to_owned());
             }
             "Page.javascriptDialogOpening" => {
                 dialog.send_replace(Some(event.params.clone()));

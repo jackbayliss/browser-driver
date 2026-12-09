@@ -7,6 +7,7 @@ use BrowserDriver\DriverException;
 use BrowserDriver\Page;
 use Closure;
 use Generator;
+use Pest\Browser\Playwright\BrowserLogCollector;
 use Pest\Browser\Playwright\Client;
 use Pest\Browser\Playwright\Playwright;
 use PHPUnit\Framework\ExpectationFailedException;
@@ -121,10 +122,14 @@ final class PlaywrightProtocol
                 'frame' => $this->frame($guid, $method, $params, $timeout),
                 'handle' => $this->handle($guid, $method, $params, $timeout),
                 'js-handle' => $this->jsHandle($guid, $method, $timeout),
+                // The driver doesn't record Playwright traces: tracing runs, and saves nothing.
+                'tracing' => [$this->result([])],
                 default => $this->unsupported($guid, $method),
             };
         } catch (DriverException $exception) {
             throw new ExpectationFailedException($exception->getMessage());
+        } finally {
+            $this->deliverReports();
         }
 
         yield from $messages;
@@ -198,6 +203,22 @@ final class PlaywrightProtocol
                 }
 
                 return [$this->result(['disposable' => ['guid' => 'disposable@'.++$this->lastId]])];
+            case 'exposeBinding':
+                // Calls to the binding reach the driver as reports, and are delivered from there.
+                $this->context($guid, 'addInitScript', ['source' => sprintf(
+                    'globalThis[%1$s] = (...args) => __driverReport(JSON.stringify({ binding: %1$s, args }));',
+                    json_encode($params['name']),
+                )], $timeout);
+
+                return [$this->result([])];
+            case 'setOffline':
+                $this->contexts[$guid]['options']['offline'] = $params['offline'];
+
+                foreach ($this->contexts[$guid]['pages'] as $page) {
+                    $this->goOffline($this->pages[$page]['page'], $params['offline']);
+                }
+
+                return [$this->result([])];
             case 'addCookies':
                 array_push($this->contexts[$guid]['cookies'], ...$params['cookies']);
 
@@ -268,7 +289,9 @@ final class PlaywrightProtocol
             case 'screenshot':
                 return [$this->result(['binary' => $this->screenshot($page, $params['fullPage'] ?? false)])];
             case 'expectScreenshot':
-                return [$this->result(array_filter(['diff' => $this->diff($page, $params)]))];
+                $this->compareScreenshot($page, $params);
+
+                return [$this->result([])];
             default:
                 return $this->unsupported($guid, $method);
         }
@@ -315,6 +338,8 @@ final class PlaywrightProtocol
                 ];
             case 'waitForSelector':
                 return $this->elementResult($guid, $page->run('playwright', ['waitForSelector', $selector, ['state' => $params['state'] ?? 'visible']]), 'element');
+            case 'evalOnSelectorAll':
+                return [$this->result(['value' => $page->run('evalOnSelectorAll', [$selector, $params['expression'], $params['arg'] ?? null], readOnly: false)])];
             case 'highlight':
                 return [$this->result([])];
             default:
@@ -542,6 +567,23 @@ final class PlaywrightProtocol
         if (($options['permissions'] ?? []) !== []) {
             $page->grantPermissions($options['permissions']);
         }
+
+        if ($options['offline'] ?? false) {
+            $this->goOffline($page, true);
+        }
+    }
+
+    /**
+     * Chrome only fails requests while the Network domain is on, which the driver otherwise leaves
+     * off: its events cost every page a little. Releasing the page turns it off again.
+     */
+    private function goOffline(Page $page, bool $offline): void
+    {
+        if ($offline) {
+            $page->cdp('Network.enable');
+        }
+
+        $page->cdp('Network.emulateNetworkConditions', ['offline' => $offline, 'latency' => 0, 'downloadThroughput' => -1, 'uploadThroughput' => -1]);
     }
 
     /**
@@ -597,6 +639,28 @@ final class PlaywrightProtocol
         $this->frames = array_diff_key($this->frames, array_flip($frames));
 
         unset($this->pages[$guid]);
+    }
+
+    /**
+     * Hand what each page reported through an exposed binding to Pest. Its browser log binding is
+     * the only one Pest exposes: console logs and JavaScript errors, kept for its assertions.
+     */
+    private function deliverReports(): void
+    {
+        foreach ($this->pages as $guid => $page) {
+            foreach ($page['page']->reports() as $report) {
+                $call = json_decode($report, true);
+
+                if (($call['binding'] ?? null) === '__pestBrowserReport' && is_array($call['args'][0] ?? null) && class_exists(BrowserLogCollector::class)) {
+                    BrowserLogCollector::add($this->mainFrameOf($guid), $call['args'][0]);
+                }
+            }
+        }
+    }
+
+    private function mainFrameOf(string $page): string
+    {
+        return 'frame@'.substr($page, strlen('page@'));
     }
 
     /**
@@ -853,40 +917,73 @@ final class PlaywrightProtocol
     }
 
     /**
-     * For a screenshot that didn't match its snapshot: an image of the pixels that differ, marked
-     * in red, when GD is there to draw it.
+     * Compare a screenshot with its snapshot as Playwright does: pixels count as different when
+     * their colours differ by more than the threshold, and up to maxDiffPixels of them (and no more
+     * than maxDiffPixelRatio of the image) may. Fails with Playwright's own message when it doesn't match.
      */
-    private function diff(Page $page, array $params): ?string
+    private function compareScreenshot(Page $page, array $params): void
     {
         if (! function_exists('imagecreatefromstring')) {
-            return null;
+            throw new DriverException('Comparing screenshots needs the GD extension.');
         }
 
-        $actual = imagecreatefromstring(base64_decode($this->screenshot($page, $params['fullPage'] ?? false)));
-        $expected = imagecreatefromstring(base64_decode($params['expected']));
+        // Two decoded full-page screenshots can outgrow a test run's memory limit on their own.
+        $limit = ini_get('memory_limit');
+        ini_set('memory_limit', '-1');
 
-        if ($actual === false || $expected === false) {
-            return null;
+        try {
+            $actual = imagecreatefromstring(base64_decode($this->screenshot($page, $params['fullPage'] ?? false)));
+            $expected = imagecreatefromstring(base64_decode($params['expected']));
+
+            [$width, $height] = [imagesx($actual), imagesy($actual)];
+
+            if ($width !== imagesx($expected) || $height !== imagesy($expected)) {
+                throw new DriverException(sprintf('Expected an image %dpx by %dpx, received %dpx by %dpx.', imagesx($expected), imagesy($expected), $width, $height));
+            }
+
+            $differing = $this->differingPixels($actual, $expected, (float) ($params['threshold'] ?? 0.2));
+        } finally {
+            unset($actual, $expected);
+            @ini_set('memory_limit', $limit);
         }
 
-        [$width, $height] = [max(imagesx($actual), imagesx($expected)), max(imagesy($actual), imagesy($expected))];
-        $diff = imagecreatetruecolor($width, $height);
-        $red = imagecolorallocate($diff, 255, 0, 0);
-        $grey = imagecolorallocate($diff, 230, 230, 230);
+        $allowed = min($params['maxDiffPixels'] ?? PHP_INT_MAX, ($params['maxDiffPixelRatio'] ?? 1) * $width * $height);
 
-        for ($x = 0; $x < $width; $x++) {
-            for ($y = 0; $y < $height; $y++) {
-                $same = $x < imagesx($actual) && $y < imagesy($actual) && $x < imagesx($expected) && $y < imagesy($expected)
-                    && imagecolorat($actual, $x, $y) === imagecolorat($expected, $x, $y);
+        if ($differing > $allowed) {
+            throw new DriverException(sprintf('%d pixels (ratio %.2f of all image pixels) are different.', $differing, ceil($differing / ($width * $height) * 100) / 100));
+        }
+    }
 
-                imagesetpixel($diff, $x, $y, $same ? $grey : $red);
+    /**
+     * How many pixels' colours differ by more than the threshold, by pixelmatch's measure.
+     */
+    private function differingPixels(\GdImage $actual, \GdImage $expected, float $threshold): int
+    {
+        $maxDelta = 35215 * $threshold * $threshold;
+        $differing = 0;
+
+        for ($y = 0, $height = imagesy($actual); $y < $height; $y++) {
+            for ($x = 0, $width = imagesx($actual); $x < $width; $x++) {
+                $a = imagecolorat($actual, $x, $y);
+                $b = imagecolorat($expected, $x, $y);
+
+                if ($a === $b) {
+                    continue;
+                }
+
+                [$r, $g, $bl] = [(($a >> 16) & 0xFF) - (($b >> 16) & 0xFF), (($a >> 8) & 0xFF) - (($b >> 8) & 0xFF), ($a & 0xFF) - ($b & 0xFF)];
+
+                $yDelta = $r * 0.29889531 + $g * 0.58662247 + $bl * 0.11448223;
+                $iDelta = $r * 0.59597799 - $g * 0.27417610 - $bl * 0.32180189;
+                $qDelta = $r * 0.21147017 - $g * 0.52261711 + $bl * 0.31114694;
+
+                if (0.5053 * $yDelta * $yDelta + 0.299 * $iDelta * $iDelta + 0.1957 * $qDelta * $qDelta > $maxDelta) {
+                    $differing++;
+                }
             }
         }
 
-        ob_start();
-        imagepng($diff);
-
-        return base64_encode((string) ob_get_clean());
+        return $differing;
     }
 
     /**

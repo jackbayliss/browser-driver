@@ -41,6 +41,13 @@ class Driver
     protected int $lastId = 0;
 
     /**
+     * What each page has sent through its report binding, not yet collected, by page id.
+     *
+     * @var array<string, list<string>>
+     */
+    protected array $reports = [];
+
+    /**
      * Start the daemon and connect to it.
      *
      * Options: binary, headed, pool, animationSpeed, window, chrome, async. Each falls back to its
@@ -84,11 +91,29 @@ class Driver
 
         $response = json_decode($line, true, flags: JSON_THROW_ON_ERROR);
 
+        if (isset($response['reports'], $payload['page'])) {
+            $this->reports[$payload['page']] = [...$this->reports[$payload['page']] ?? [], ...$response['reports']];
+        }
+
         if (! $response['ok']) {
             throw new DriverException($response['error']);
         }
 
         return $response['value'];
+    }
+
+    /**
+     * Take what the page has sent through __driverReport() so far, oldest first.
+     *
+     * @return list<string>
+     */
+    public function takeReports(string $page): array
+    {
+        $reports = $this->reports[$page] ?? [];
+
+        unset($this->reports[$page]);
+
+        return $reports;
     }
 
     /**

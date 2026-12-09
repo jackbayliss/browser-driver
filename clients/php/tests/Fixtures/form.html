@@ -1,0 +1,14 @@
+<!DOCTYPE html>
+<html>
+<head><title>Form</title></head>
+<body>
+    <form method="post" action="/echo" enctype="multipart/form-data">
+        <input id="name" name="name" value="old">
+        <textarea id="bio" name="bio"></textarea>
+        <input id="file" type="file" name="upload">
+        <button id="submit" type="submit">Save</button>
+    </form>
+    <input id="keys" onkeydown="document.getElementById('last').textContent = event.key">
+    <p id="last"></p>
+</body>
+</html>

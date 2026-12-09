@@ -1,0 +1,13 @@
+<!DOCTYPE html>
+<html>
+<head><title>Frames</title></head>
+<body>
+    <h1>Outside</h1>
+    <iframe id="same" src="/frame.html" width="400" height="200"></iframe>
+    <div style="height: 1500px"></div>
+    <iframe id="cross" width="400" height="200"></iframe>
+    <script>
+        document.getElementById('cross').src = new URLSearchParams(location.search).get('other') + '/frame.html';
+    </script>
+</body>
+</html>

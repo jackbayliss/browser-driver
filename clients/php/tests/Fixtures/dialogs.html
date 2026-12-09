@@ -1,0 +1,10 @@
+<!DOCTYPE html>
+<html>
+<head><title>Dialogs</title></head>
+<body>
+    <button id="alert" onclick="alert('Careful')">Alert</button>
+    <button id="confirm" onclick="document.getElementById('answer').textContent = confirm('Sure?') ? 'yes' : 'no'">Confirm</button>
+    <button id="prompt" onclick="document.getElementById('answer').textContent = prompt('Name?', 'Taylor')">Prompt</button>
+    <p id="answer"></p>
+</body>
+</html>

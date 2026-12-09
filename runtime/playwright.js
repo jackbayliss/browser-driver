@@ -76,6 +76,51 @@
         return (text) => normalized(text).toLowerCase().includes(needle.toLowerCase());
     };
 
+    // Playwright's CSS reaches into open shadow roots. The page's shadow roots are found again
+    // only after the DOM changes or a shadow root is attached, so pages without any pay next to nothing.
+    let domChanges = 0;
+    let shadowCache = { at: -1, roots: [] };
+
+    new MutationObserver(() => domChanges++).observe(document, { childList: true, subtree: true });
+
+    const nativeAttachShadow = Element.prototype.attachShadow;
+
+    Element.prototype.attachShadow = function (...args) {
+        domChanges++;
+
+        return nativeAttachShadow.apply(this, args);
+    };
+
+    const shadowRoots = () => {
+        if (shadowCache.at !== domChanges) {
+            const roots = [];
+            const collect = (root) => root.querySelectorAll('*').forEach((el) => {
+                if (el.shadowRoot) {
+                    roots.push(el.shadowRoot);
+                    collect(el.shadowRoot);
+                }
+            });
+
+            collect(document);
+            shadowCache = { at: domChanges, roots };
+        }
+
+        return shadowCache.roots;
+    };
+
+    // Every element under the root, open shadow roots included.
+    const deepAll = (root) => {
+        const found = [...root.querySelectorAll('*')];
+
+        for (const shadow of shadowRoots()) {
+            if (root instanceof Document ? shadow.host.ownerDocument === root : root.contains(shadow.host)) {
+                found.push(...shadow.querySelectorAll('*'));
+            }
+        }
+
+        return found;
+    };
+
     // The deepest elements whose text matches: an element whose child matches on its own gives way to it.
     const byText = (roots, body) => {
         const matches = textMatcher(body);
@@ -84,7 +129,7 @@
         for (const root of roots) {
             const scope = root instanceof Document ? root.documentElement : root;
 
-            for (const el of [scope, ...scope.querySelectorAll('*')]) {
+            for (const el of [scope, ...deepAll(scope)]) {
                 if (matches(playwrightText(el)) && ![...el.children].some((child) => matches(playwrightText(child)))) {
                     found.push(el);
                 }
@@ -97,7 +142,7 @@
     const inDocumentOrder = (elements) => [...new Set(elements)].sort((a, b) => (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1));
 
     // Every element under the roots, the roots themselves left out.
-    const descendants = (roots) => roots.flatMap((root) => [...root.querySelectorAll('*')]);
+    const descendants = (roots) => roots.flatMap(deepAll);
 
     // Splits at a character outside quotes, brackets and parentheses: "," in a selector list.
     const splitTopLevel = (text, separator) => {
@@ -187,8 +232,20 @@
         }
 
         const scoped = /^[>+~]/.test(trimmed) ? `:scope ${trimmed}` : trimmed;
+        const found = [...root.querySelectorAll(root instanceof Document ? scoped.replace(/^:scope\s*/, '') || '*' : scoped)];
 
-        return [...root.querySelectorAll(root instanceof Document ? scoped.replace(/^:scope\s*/, '') || '*' : scoped)];
+        // Inside shadow roots, a selector matches from the top of each root.
+        if (/^[>+~]/.test(trimmed)) {
+            return found;
+        }
+
+        for (const shadow of shadowRoots()) {
+            if (root instanceof Document ? shadow.host.ownerDocument === root : root.contains(shadow.host)) {
+                found.push(...shadow.querySelectorAll(trimmed));
+            }
+        }
+
+        return found;
     };
 
     // CSS, with Playwright's pseudo-classes allowed anywhere a compound selector ends.
@@ -724,6 +781,13 @@
             values.set(nextValue, value);
 
             return { value: nextValue++ };
+        },
+
+        // Calls a function with every element the selector finds, as Locator.evaluateAll() does.
+        async evalOnSelectorAll(selector, expression, arg) {
+            const source = /^(async\s+)?function[\s(*]/.test(expression.trim()) ? `(${expression})` : expression;
+
+            return serialize(await (0, eval)(source)($$(selector), deserialize(arg?.value)));
         },
 
         jsonValue: (id) => serialize(values.get(id)),

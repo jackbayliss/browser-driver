@@ -268,11 +268,24 @@ class Page
     }
 
     /**
+     * Everything the page has passed to __driverReport() since the last call, oldest first. Every
+     * frame of the page has the function, it keeps working across navigations, and what's sent
+     * reaches the client with its next command, so nothing a page reports before it navigates is lost.
+     *
+     * @return list<string>
+     */
+    public function reports(): array
+    {
+        return $this->driver->takeReports($this->id);
+    }
+
+    /**
      * Hand the page back to be reset and reused.
      */
     public function release(): void
     {
         $this->send('release');
+        $this->driver->takeReports($this->id);
     }
 
     /**

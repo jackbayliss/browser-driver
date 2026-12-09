@@ -1,0 +1,118 @@
+<?php
+
+/*
+|--------------------------------------------------------------------------
+| Recycled pages
+|--------------------------------------------------------------------------
+|
+| Pages are handed back and reused rather than rebuilt. Each test here dirties a page, releases
+| it, and checks the next test's page (the same Chrome target) starts as a fresh browser would.
+|
+*/
+
+/**
+ * Dirty a page with the callback, release it, and get it back once it's been reset.
+ */
+function recycled(callable $dirty): BrowserDriver\Page
+{
+    $page = driver()->newPage();
+    $target = targetOf($page);
+
+    $dirty($page);
+    $page->release();
+
+    for ($attempt = 0; $attempt < 50; $attempt++) {
+        $next = page();
+
+        if (targetOf($next) === $target) {
+            return $next;
+        }
+
+        usleep(20_000);
+    }
+
+    throw new RuntimeException('The released page never came back from the pool.');
+}
+
+it('forgets cookies and storage', function () {
+    $page = recycled(function ($page) {
+        $page->goto(fixtureUrl('set-cookie'));
+        $page->evaluate("localStorage.setItem('left', 'behind'); sessionStorage.setItem('left', 'behind')");
+    });
+
+    expect($page->cookies())->toBe([]);
+
+    $page->goto(fixtureUrl('basics.html'));
+
+    expect($page->evaluate("[localStorage.getItem('left'), sessionStorage.getItem('left')]"))->toBe([null, null]);
+});
+
+it('forgets history', function () {
+    $page = recycled(fn ($page) => $page->goto(fixtureUrl('basics.html'))->click('#next'));
+
+    $page->goto(fixtureUrl('basics.html'))->back();
+
+    expect($page->url())->toBe('about:blank');
+});
+
+it('keeps the history of a test that starts where the last one ended', function () {
+    $page = recycled(fn ($page) => $page->goto(fixtureUrl('basics.html')));
+
+    $page->goto(fixtureUrl('basics.html'))->click('#next')->back();
+
+    expect($page->url())->toBe(fixtureUrl('basics.html'));
+});
+
+it('forgets emulation overrides', function () {
+    $fresh = page()->goto(fixtureUrl('basics.html'));
+    $defaults = $fresh->evaluate('[navigator.userAgent, Intl.DateTimeFormat().resolvedOptions().timeZone, innerWidth, matchMedia("(prefers-color-scheme: dark)").matches]');
+    $fresh->release();
+    OpenPages::$pages = [];
+
+    $page = recycled(function ($page) {
+        $page->cdp('Emulation.setUserAgentOverride', ['userAgent' => 'Overridden']);
+        $page->cdp('Emulation.setTimezoneOverride', ['timezoneId' => 'Asia/Tokyo']);
+        $page->cdp('Emulation.setDeviceMetricsOverride', ['width' => 320, 'height' => 480, 'deviceScaleFactor' => 1, 'mobile' => true]);
+        $page->cdp('Emulation.setEmulatedMedia', ['features' => [['name' => 'prefers-color-scheme', 'value' => 'dark']]]);
+        $page->cdp('Emulation.setLocaleOverride', ['locale' => 'nl-NL']);
+    });
+
+    $page->goto(fixtureUrl('basics.html'));
+
+    expect($page->evaluate('[navigator.userAgent, Intl.DateTimeFormat().resolvedOptions().timeZone, innerWidth, matchMedia("(prefers-color-scheme: dark)").matches]'))
+        ->toBe($defaults);
+});
+
+it('comes back online', function () {
+    $page = recycled(function ($page) {
+        $page->goto(fixtureUrl('basics.html'))->cdp('Network.enable');
+        $page->cdp('Network.emulateNetworkConditions', ['offline' => true, 'latency' => 0, 'downloadThroughput' => -1, 'uploadThroughput' => -1]);
+    });
+
+    $page->goto(fixtureUrl('basics.html'));
+
+    expect($page->evaluate('navigator.onLine'))->toBeTrue()
+        ->and($page->evaluate("fetch(location.href).then(() => 'reachable', () => 'unreachable')"))->toBe('reachable');
+});
+
+it('takes back permissions', function () {
+    $state = 'navigator.permissions.query({ name: "geolocation" }).then((status) => status.state)';
+
+    $page = recycled(function ($page) use ($state) {
+        $page->goto(fixtureUrl('basics.html'))->grantPermissions(['geolocation']);
+
+        expect($page->evaluate($state))->toBe('granted');
+    });
+
+    expect($page->goto(fixtureUrl('basics.html'))->evaluate($state))->toBe('prompt');
+});
+
+it('closes a dialog left open', function () {
+    $page = recycled(fn ($page) => $page->goto(fixtureUrl('dialogs.html'))->click('#alert'));
+
+    expect($page->dialog())->toBeNull();
+
+    $page->goto(fixtureUrl('basics.html'));
+
+    expect($page->evaluate('document.title'))->toBe('Basics');
+});
