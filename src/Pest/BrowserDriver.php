@@ -4,7 +4,9 @@ namespace BrowserDriver\Pest;
 
 use BrowserDriver\DriverException;
 use Closure;
+use Pest\Browser\Playwright\Servers\AlreadyStartedPlaywrightServer;
 use Pest\Browser\ServerManager;
+use Pest\Plugins\Parallel;
 
 /**
  * Runs Pest's browser tests on the browser driver instead of Playwright. Call it from tests/Pest.php:
@@ -49,6 +51,15 @@ final class BrowserDriver
         Closure::bind(static function (): void {
             ServerManager::instance()->playwright = new DriverServer;
         }, null, ServerManager::class)();
+
+        // With --parallel, Pest's workers look for the Playwright server the main process started.
+        // There isn't one: each worker runs its own driver, so leave a record saying so, in a file of
+        // the worker's own where Pest allows it (5.x) and Pest's shared one otherwise (4.x).
+        if (class_exists(Parallel::class) && Parallel::isWorker()) {
+            putenv('PEST_BROWSER_STATE_FILE='.sys_get_temp_dir().DIRECTORY_SEPARATOR.'browser-driver-pest-'.getmypid().'.json');
+
+            AlreadyStartedPlaywrightServer::persist('browser-driver', 0);
+        }
     }
 
     /**

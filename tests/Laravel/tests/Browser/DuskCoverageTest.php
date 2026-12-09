@@ -17,6 +17,12 @@ test('form values and their assertions', function () {
             ->assertIndeterminate('#mixed')
             ->select('flavour', 'choc');
 
+        // Attributes are read as ChromeDriver reads them: never a property, booleans as "true".
+        expect($browser->attribute('#name', 'value'))->toBe('Taylor')
+            ->and($browser->attribute('#name', 'autocomplete'))->toBe('off')
+            ->and($browser->attribute('#name', 'disabled'))->toBeNull()
+            ->and($browser->attribute('#name', 'nodeName'))->toBeNull();
+
         expect($browser->inputValue('name'))->toBe('Taylor')
             ->and($browser->attribute('#status', 'data-state'))->toBe('idle')
             ->and($browser->selected('flavour', 'choc'))->toBeTrue()

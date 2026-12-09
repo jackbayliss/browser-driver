@@ -96,13 +96,32 @@ class RemoteElement extends RemoteWebElement
     /**
      * An attribute, or the matching property for ones like value and checked, as WebDriver reads them.
      */
+    /**
+     * As Dusk gets it through php-webdriver and ChromeDriver: value and index from the property,
+     * as the field holds them now; a boolean attribute as "true" when it's there; anything else as
+     * the attribute's own text, never a property, so a checkbox's indeterminate state isn't one.
+     */
     public function getAttribute($name)
     {
-        return $this->js('(() => {
-            const property = el[name];
-            if (["string", "number", "boolean"].includes(typeof property) && name !== "class") {
-                return property === true ? "true" : property === false ? null : String(property);
+        if ($name === 'value' || $name === 'index') {
+            $value = $this->getDomProperty($name);
+
+            if (is_bool($value)) {
+                return $value ? 'true' : 'false';
             }
+
+            if ($value !== null) {
+                return (string) $value;
+            }
+        }
+
+        return $this->js('(() => {
+            const booleans = ["allowfullscreen", "async", "autofocus", "autoplay", "checked", "controls", "default", "defer", "disabled", "formnovalidate", "hidden", "inert", "ismap", "itemscope", "loop", "multiple", "muted", "nomodule", "novalidate", "open", "playsinline", "readonly", "required", "reversed", "selected"];
+
+            if (booleans.includes(name.toLowerCase())) {
+                return el.hasAttribute(name) ? "true" : null;
+            }
+
             return el.getAttribute(name);
         })()', compact('name'));
     }

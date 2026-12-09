@@ -9,7 +9,7 @@
 
     <form onsubmit="return false">
         <input name="name" id="name" value="Taylor" autocomplete="off">
-        <label><input type="checkbox" name="mixed" id="mixed" value="yes"> Mixed</label>
+        <label><input type="checkbox" name="mixed" id="mixed" value="yes" indeterminate="true"> Mixed</label>
         <select name="flavour" id="flavour">
             <option value="oat">Oat</option>
             <option value="choc">Chocolate</option>
@@ -37,6 +37,7 @@
 
 @push('scripts')
     <script>
+        // Dusk reads the attribute; the property is what the browser shows.
         document.getElementById('mixed').indeterminate = true;
 
         // Dusk's Vue assertions read a component off the element's __vue__.
