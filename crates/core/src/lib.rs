@@ -7,4 +7,4 @@ mod page;
 
 pub use browser::{Browser, LaunchOptions};
 pub use keys::Keys;
-pub use page::{Page, Step};
+pub use page::{ClickOptions, Page, Step};

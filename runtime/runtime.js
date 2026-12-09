@@ -332,7 +332,7 @@
 
     // The point to click, once the element is visible, enabled, still, and not covered by anything
     // else, and the page has no transition in progress.
-    const clickablePoint = (el) => {
+    const clickablePoint = (el, local = false) => {
         if (!isVisible(el) || el.disabled || getComputedStyle(el).pointerEvents === 'none' || isAnimating(el) || isTransitioning()) {
             return null;
         }
@@ -353,10 +353,11 @@
             return null;
         }
 
-        // Inside frames, the point moves by each frame's content box to reach the top viewport.
+        // Inside frames, the point moves by each frame's content box to reach the top viewport,
+        // unless the driver is running in the frame itself, and places it there.
         let [left, top] = [x, y];
 
-        for (let frame = view.frameElement; frame; frame = frame.ownerDocument.defaultView.frameElement) {
+        for (let frame = local ? null : view.frameElement; frame; frame = frame.ownerDocument.defaultView.frameElement) {
             const box = frame.getBoundingClientRect();
             left += box.left + frame.clientLeft;
             top += box.top + frame.clientTop;
@@ -410,7 +411,7 @@
     };
 
     const api = {
-        async point(selector, timeout) {
+        async point(selector, timeout, local = false) {
             // An option is chosen, not clicked: its box is empty while the list is closed, so
             // ChromeDriver selects it and fires the select's events, and so does this.
             const option = $(selector);
@@ -429,7 +430,7 @@
                 return { chosen: true };
             }
 
-            const { x, y } = await until(() => clickablePoint($(selector)), timeout, () => `${selector} is not clickable`);
+            const { x, y } = await until(() => clickablePoint($(selector), local), timeout, () => `${selector} is not clickable`);
 
             return { x, y };
         },
@@ -465,6 +466,9 @@
         },
 
         el: element,
+
+        // The element itself, for the driver to hand to CDP commands that act on DOM nodes.
+        pick: (selector) => $(selector),
 
         async focus(selector, timeout) {
             focusAndSelect(await until(() => editable(selector), timeout, () => `${selector} is not editable`));

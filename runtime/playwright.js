@@ -96,20 +96,318 @@
 
     const inDocumentOrder = (elements) => [...new Set(elements)].sort((a, b) => (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1));
 
-    const playwrightAll = (selector) => {
-        let found = [document];
+    // Every element under the roots, the roots themselves left out.
+    const descendants = (roots) => roots.flatMap((root) => [...root.querySelectorAll('*')]);
+
+    // Splits at a character outside quotes, brackets and parentheses: "," in a selector list.
+    const splitTopLevel = (text, separator) => {
+        const parts = [];
+        let [part, quote, depth] = ['', null, 0];
+
+        for (let i = 0; i < text.length; i++) {
+            const char = text[i];
+
+            if (quote) {
+                part += char;
+                if (char === '\\') part += text[++i] ?? '';
+                else if (char === quote) quote = null;
+            } else if (char === '"' || char === "'") {
+                quote = char;
+                part += char;
+            } else if (char === '(' || char === '[') {
+                depth++;
+                part += char;
+            } else if (char === ')' || char === ']') {
+                depth--;
+                part += char;
+            } else if (depth === 0 && char === separator) {
+                parts.push(part);
+                part = '';
+            } else {
+                part += char;
+            }
+        }
+
+        return [...parts, part];
+    };
+
+    // Playwright's own pseudo-classes, which CSS doesn't know: :has-text("Save") (anywhere inside),
+    // :text("Save") and :text-is("Save") (the smallest element with it), and :visible.
+    const PSEUDO = /:(has-text|text-is|text|visible)(?:\(\s*("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')\s*\))?/;
+
+    const pseudoAt = (css) => {
+        let [quote, depth] = [null, 0];
+
+        for (let i = 0; i < css.length; i++) {
+            const char = css[i];
+
+            if (quote) {
+                if (char === '\\') i++;
+                else if (char === quote) quote = null;
+            } else if (char === '"' || char === "'") {
+                quote = char;
+            } else if (char === '(' || char === '[') {
+                depth++;
+            } else if (char === ')' || char === ']') {
+                depth--;
+            } else if (depth === 0 && char === ':') {
+                const match = css.slice(i).match(PSEUDO);
+
+                if (match && match.index === 0) {
+                    return { index: i, match };
+                }
+            }
+        }
+
+        return null;
+    };
+
+    const pseudoTest = (name, quoted) => {
+        if (name === 'visible') {
+            return isVisible;
+        }
+
+        const needle = normalized(quoted[0] === "'" ? quoted.slice(1, -1).replace(/\\(.)/g, '$1') : JSON.parse(quoted));
+        const loose = (text) => normalized(text).toLowerCase().includes(needle.toLowerCase());
+        const matches = name === 'text-is' ? (text) => normalized(text) === needle : loose;
+
+        if (name === 'has-text') {
+            return (el) => loose(playwrightText(el));
+        }
+
+        return (el) => matches(playwrightText(el)) && ![...el.children].some((child) => matches(playwrightText(child)));
+    };
+
+    // A query from an element is scoped to it, so a selector may start with a combinator.
+    const query = (root, css) => {
+        const trimmed = css.trim();
+
+        if (trimmed === '') {
+            return [];
+        }
+
+        const scoped = /^[>+~]/.test(trimmed) ? `:scope ${trimmed}` : trimmed;
+
+        return [...root.querySelectorAll(root instanceof Document ? scoped.replace(/^:scope\s*/, '') || '*' : scoped)];
+    };
+
+    // CSS, with Playwright's pseudo-classes allowed anywhere a compound selector ends.
+    const cssAll = (roots, css) => {
+        const results = splitTopLevel(css, ',').flatMap((part) => {
+            const found = pseudoAt(part);
+
+            if (!found) {
+                return roots.flatMap((root) => query(root, part));
+            }
+
+            const left = part.slice(0, found.index);
+            const base = left.trim() === '' || /[\s>+~]$/.test(left) ? `${left}*` : left;
+            let elements = roots.flatMap((root) => query(root, base)).filter(pseudoTest(found.match[1], found.match[2]));
+            let rest = part.slice(found.index + found.match[0].length);
+
+            // More of the same compound selector: filter by it, then carry on from what's left.
+            while (rest !== '' && !/^[\s>+~]/.test(rest)) {
+                const next = pseudoAt(rest);
+
+                if (next && next.index === 0) {
+                    elements = elements.filter(pseudoTest(next.match[1], next.match[2]));
+                    rest = rest.slice(next.match[0].length);
+                    continue;
+                }
+
+                const end = next ? next.index : (rest.search(/[\s>+~]/) + 1 || rest.length + 1) - 1;
+                const compound = rest.slice(0, end);
+                elements = elements.filter((el) => el.matches(compound));
+                rest = rest.slice(end);
+            }
+
+            return rest.trim() === '' ? elements : cssAll(elements, `:scope${rest}`);
+        });
+
+        return inDocumentOrder(results);
+    };
+
+    // [name="value"s] is an exact match of an attribute, [name="value"i] (or unquoted) a
+    // case-insensitive substring, and [name=/pattern/flags] a regular expression.
+    const valueMatcher = (spec) => {
+        const regex = spec.match(/^\/(.*)\/([a-z]*)$/s);
+
+        if (regex) {
+            const pattern = new RegExp(regex[1], regex[2]);
+
+            return (text) => pattern.test(text);
+        }
+
+        const quoted = spec.match(/^(".*")([si]?)$/s);
+        const needle = quoted ? JSON.parse(quoted[1]) : spec;
+
+        if (quoted && quoted[2] === 's') {
+            return (text) => normalized(text) === normalized(needle);
+        }
+
+        return (text) => normalized(text).toLowerCase().includes(normalized(needle).toLowerCase());
+    };
+
+    const attributesOf = (spec) => [...spec.matchAll(/\[([\w-]+)(?:=("(?:\\.|[^"\\])*"[si]?|\/(?:\\.|[^/\\])*\/[a-z]*|[^\]]*))?\]/g)]
+        .map(([, name, value]) => ({ name, value }));
+
+    const byAttribute = (roots, spec) => {
+        const [{ name, value }] = attributesOf(spec);
+        const matches = valueMatcher(value);
+
+        return descendants(roots).filter((el) => el.hasAttribute(name) && matches(el.getAttribute(name)));
+    };
+
+    const labelTextsOf = (el) => {
+        const texts = [];
+
+        if (el.labels) {
+            texts.push(...[...el.labels].map((label) => label.textContent ?? ''));
+        }
+
+        if (el.hasAttribute('aria-labelledby')) {
+            texts.push(el.getAttribute('aria-labelledby').split(/\s+/).map((id) => el.ownerDocument.getElementById(id)?.textContent ?? '').join(' '));
+        }
+
+        if (el.hasAttribute('aria-label')) {
+            texts.push(el.getAttribute('aria-label'));
+        }
+
+        return texts;
+    };
+
+    const byLabel = (roots, spec) => {
+        const matches = valueMatcher(spec);
+
+        return descendants(roots).filter((el) => labelTextsOf(el).some(matches));
+    };
+
+    // ARIA roles, explicit or implied by the element, as getByRole() looks them up.
+    const implicitRole = (el) => {
+        const tag = el.tagName.toLowerCase();
+        const type = (el.getAttribute('type') ?? '').toLowerCase();
+
+        switch (tag) {
+            case 'a': case 'area': return el.hasAttribute('href') ? 'link' : null;
+            case 'button': return 'button';
+            case 'input':
+                if (['button', 'submit', 'reset', 'image'].includes(type)) return 'button';
+                if (type === 'checkbox') return 'checkbox';
+                if (type === 'radio') return 'radio';
+                if (type === 'range') return 'slider';
+                if (type === 'number') return 'spinbutton';
+                if (type === 'search') return el.hasAttribute('list') ? 'combobox' : 'searchbox';
+                if (['', 'text', 'email', 'tel', 'url', 'password'].includes(type)) return el.hasAttribute('list') ? 'combobox' : (type === 'password' ? null : 'textbox');
+                return null;
+            case 'textarea': return 'textbox';
+            case 'select': return el.multiple || el.size > 1 ? 'listbox' : 'combobox';
+            case 'option': return 'option';
+            case 'h1': case 'h2': case 'h3': case 'h4': case 'h5': case 'h6': return 'heading';
+            case 'img': return el.getAttribute('alt') === '' ? 'presentation' : 'img';
+            case 'ul': case 'ol': case 'menu': return 'list';
+            case 'li': return 'listitem';
+            case 'table': return 'table';
+            case 'tr': return 'row';
+            case 'td': return 'cell';
+            case 'th': return 'columnheader';
+            case 'thead': case 'tbody': case 'tfoot': return 'rowgroup';
+            case 'nav': return 'navigation';
+            case 'main': return 'main';
+            case 'header': return 'banner';
+            case 'footer': return 'contentinfo';
+            case 'aside': return 'complementary';
+            case 'article': return 'article';
+            case 'form': return 'form';
+            case 'dialog': return 'dialog';
+            case 'hr': return 'separator';
+            case 'fieldset': return 'group';
+            case 'progress': return 'progressbar';
+            case 'meter': return 'meter';
+            case 'section': return el.hasAttribute('aria-label') || el.hasAttribute('aria-labelledby') ? 'region' : null;
+            case 'summary': return 'button';
+            default: return null;
+        }
+    };
+
+    const roleOf = (el) => (el.getAttribute('role') ?? '').trim().split(/\s+/)[0] || implicitRole(el);
+
+    const accessibleName = (el) => {
+        const labelled = labelTextsOf(el).find((text) => normalized(text) !== '');
+
+        if (labelled !== undefined) return normalized(labelled);
+        if (el instanceof HTMLInputElement && ['button', 'submit', 'reset'].includes(el.type)) return el.value || (el.type === 'submit' ? 'Submit' : '');
+        if (el instanceof HTMLInputElement && el.type === 'image') return el.alt || el.value || '';
+        if (el instanceof HTMLImageElement) return normalized(el.alt ?? '');
+        if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement || el instanceof HTMLSelectElement) return normalized(el.title || el.placeholder || '');
+
+        return normalized(el.innerText ?? el.textContent ?? '') || normalized(el.title ?? '');
+    };
+
+    const byRole = (roots, spec) => {
+        const role = spec.match(/^[\w-]+/)[0].toLowerCase();
+        const options = Object.fromEntries(attributesOf(spec.slice(role.length)).map(({ name, value }) => [name, value ?? 'true']));
+        const name = options.name !== undefined ? valueMatcher(options.name) : null;
+        const flag = (key, read) => options[key] === undefined || String(read()) === options[key].replace(/^"|"$/g, '');
+
+        return descendants(roots).filter((el) => roleOf(el) === role
+            && (options['include-hidden'] === 'true' || isVisible(el))
+            && (!name || name(accessibleName(el)))
+            && flag('checked', () => el.checked ?? el.getAttribute('aria-checked') === 'true')
+            && flag('disabled', () => el.disabled ?? el.getAttribute('aria-disabled') === 'true')
+            && flag('selected', () => el.selected ?? el.getAttribute('aria-selected') === 'true')
+            && flag('expanded', () => el.getAttribute('aria-expanded') === 'true')
+            && flag('pressed', () => el.getAttribute('aria-pressed') === 'true')
+            && flag('level', () => Number(el.getAttribute('aria-level') ?? el.tagName.slice(1))));
+    };
+
+    const playwrightAll = (selector, from = [document]) => {
+        let found = from;
 
         for (const part of chainOf(selector)) {
             const nth = part.match(/^nth=(-?\d+)$/);
+            const engine = part.match(/^(internal:[\w-]+|text|css|xpath)=(.*)$/s);
 
             if (nth) {
                 const el = found.at(Number(nth[1]));
                 found = el && !(el instanceof Document) ? [el] : [];
-            } else if (/^(internal:)?text=/.test(part)) {
-                found = inDocumentOrder(byText(found, part.replace(/^(internal:)?text=/, '')));
+            } else if (part === 'visible=true' || part === 'internal:visible=true') {
+                found = found.filter(isVisible);
+            } else if (engine && ['text', 'internal:text'].includes(engine[1])) {
+                found = inDocumentOrder(byText(found, engine[2]));
+            } else if (engine && engine[1] === 'internal:has-text') {
+                const matches = textMatcher(engine[2]);
+                found = found.filter((el) => matches(playwrightText(el)));
+            } else if (engine && engine[1] === 'internal:has-not-text') {
+                const matches = textMatcher(engine[2]);
+                found = found.filter((el) => !matches(playwrightText(el)));
+            } else if (engine && ['internal:attr', 'internal:testid'].includes(engine[1])) {
+                found = inDocumentOrder(byAttribute(found, engine[2]));
+            } else if (engine && engine[1] === 'internal:label') {
+                found = inDocumentOrder(byLabel(found, engine[2]));
+            } else if (engine && engine[1] === 'internal:role') {
+                found = inDocumentOrder(byRole(found, engine[2]));
+            } else if (engine && engine[1] === 'internal:has') {
+                const inner = JSON.parse(engine[2]);
+                found = found.filter((el) => playwrightAll(inner, [el]).length > 0);
+            } else if (engine && engine[1] === 'internal:has-not') {
+                const inner = JSON.parse(engine[2]);
+                found = found.filter((el) => playwrightAll(inner, [el]).length === 0);
+            } else if (engine && engine[1] === 'internal:and') {
+                const other = new Set(playwrightAll(JSON.parse(engine[2])));
+                found = found.filter((el) => other.has(el));
+            } else if (engine && engine[1] === 'internal:or') {
+                found = inDocumentOrder([...found, ...playwrightAll(JSON.parse(engine[2]))]);
+            } else if ((engine && engine[1] === 'xpath') || part.startsWith('//') || part.startsWith('..')) {
+                const expression = engine ? engine[2] : part;
+                found = inDocumentOrder(found.flatMap((root) => {
+                    const result = document.evaluate(expression, root, null, XPathResult.ORDERED_NODE_SNAPSHOT_TYPE, null);
+
+                    return Array.from({ length: result.snapshotLength }, (_, i) => result.snapshotItem(i)).filter((node) => node instanceof Element);
+                }));
+            } else if (engine && engine[1].startsWith('internal:')) {
+                throw new Error(`The browser driver doesn't support Playwright's ${engine[1]} selectors yet`);
             } else {
-                const css = part.replace(/^css=/, '');
-                found = inDocumentOrder(found.flatMap((root) => [...root.querySelectorAll(css)]));
+                found = cssAll(found, engine && engine[1] === 'css' ? engine[2] : part);
             }
         }
 
@@ -251,6 +549,36 @@
         return undefined;
     };
 
+    // Values handed out by evaluateHandle, by number, until they're disposed.
+    const values = new Map();
+    let nextValue = 1;
+
+    // Playwright's element states, as waitForElementState() and waitFor() wait for them.
+    const inState = (el, state) => {
+        switch (state) {
+            case 'attached': return Boolean(el?.isConnected);
+            case 'detached': return !el?.isConnected;
+            case 'visible': return isVisible(el);
+            case 'hidden': return !isVisible(el);
+            case 'enabled': return Boolean(el) && !el.matches(':disabled');
+            case 'disabled': return Boolean(el) && el.matches(':disabled');
+            case 'editable': return Boolean(el) && !el.matches(':disabled') && !el.readOnly;
+            case 'stable': return isVisible(el) && !isAnimating(el);
+            default: throw new Error(`Unknown element state "${state}"`);
+        }
+    };
+
+    // A Playwright URL pattern: a string with * (no slashes) and ** (anything) glob wildcards.
+    const urlMatches = (url, pattern) => {
+        if (!pattern.includes('*')) {
+            return url === pattern || url === new URL(pattern, location.href).href;
+        }
+
+        const source = pattern.split(/(\*\*|\*)/).map((part) => part === '**' ? '.*' : part === '*' ? '[^/]*' : part.replace(/[.+?^${}()|[\]\\]/g, '\\$&')).join('');
+
+        return new RegExp(`^${source}$`).test(url);
+    };
+
     const playwrightApi = {
         // A frame method as Playwright answers it, for the Pest adapter. Checks answer at once;
         // reads wait for the element to be attached, up to the timeout, as Playwright's do.
@@ -300,6 +628,57 @@
                     return (await attached()).innerText;
                 case 'innerHTML':
                     return (await attached()).innerHTML;
+                case 'querySelectorAll':
+                    return $$(selector).map(remember);
+                case 'waitForSelector': {
+                    const state = args.state ?? 'visible';
+                    const el = await until(() => {
+                        const el = $(selector);
+
+                        return inState(el, state) ? { el } : null;
+                    }, timeout, () => `waiting for ${selector.replace(/^pw!?=/, '')} to be ${state}`);
+
+                    return el.el && el.el.isConnected ? remember(el.el) : null;
+                }
+                case 'waitForElementState':
+                    await until(() => inState($(selector), args.state), timeout, () => `waiting for ${selector} to be ${args.state}`);
+
+                    return null;
+                case 'focus':
+                    (await attached()).focus();
+
+                    return null;
+                case 'selectText':
+                    focusAndSelect(await attached());
+
+                    return null;
+                case 'scrollIntoViewIfNeeded': {
+                    const el = await attached();
+                    const rect = el.getBoundingClientRect();
+
+                    if (rect.top < 0 || rect.left < 0 || rect.bottom > innerHeight || rect.right > innerWidth) {
+                        el.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
+                    }
+
+                    return null;
+                }
+                case 'boundingBox': {
+                    const el = await attached();
+
+                    if (!isVisible(el)) {
+                        return null;
+                    }
+
+                    const { x, y, width, height } = el.getBoundingClientRect();
+
+                    return { x, y, width, height };
+                }
+                case 'dispatchEvent': {
+                    const el = await attached();
+                    el.dispatchEvent(new Event(args.type, { bubbles: true, cancelable: true, composed: true }));
+
+                    return null;
+                }
                 case 'selectOption':
                     return chooseOptions(selector, args.options ?? [], timeout);
                 case 'fill':
@@ -324,5 +703,67 @@
             }
 
             return serialize(await value);
+        },
+
+        // As evaluatePlaywright, but the value is kept in the page and handed out by number. An
+        // element comes back as an element handle the driver can act on.
+        async evaluatePlaywrightHandle(expression, arg) {
+            const source = /^(async\s+)?function[\s(*]/.test(expression.trim()) ? `(${expression})` : expression;
+            let value = (0, eval)(source);
+
+            if (typeof value === 'function') {
+                value = await value(deserialize(arg?.value));
+            }
+
+            value = await value;
+
+            if (value instanceof Element) {
+                return { element: remember(value) };
+            }
+
+            values.set(nextValue, value);
+
+            return { value: nextValue++ };
+        },
+
+        jsonValue: (id) => serialize(values.get(id)),
+
+        dispose: (id) => values.delete(id),
+
+        // Waits for a function, or an expression, to give something truthy.
+        async waitForPlaywright(expression, arg, timeout) {
+            const source = /^(async\s+)?function[\s(*]/.test(expression.trim()) || /=>/.test(expression) ? `(${expression})` : expression;
+            const check = () => {
+                const value = (0, eval)(source);
+
+                return typeof value === 'function' ? value(deserialize(arg?.value)) : value;
+            };
+
+            await until(check, timeout, () => `waiting for ${expression} to be truthy`);
+
+            return null;
+        },
+
+        async waitForUrl(pattern, timeout) {
+            await until(() => urlMatches(location.href, pattern), timeout, () => `waiting for the URL to be ${pattern}, it's ${location.href}`);
+
+            return null;
+        },
+
+        // Replaces the document, as Playwright's setContent() does.
+        setContent(html) {
+            document.open();
+            document.write(html);
+            document.close();
+
+            return null;
+        },
+
+        addStyleTag(content) {
+            const style = document.createElement('style');
+            style.textContent = content;
+            (document.head ?? document.documentElement).appendChild(style);
+
+            return null;
         },
     };

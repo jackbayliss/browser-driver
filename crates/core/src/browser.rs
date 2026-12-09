@@ -29,6 +29,10 @@ const QUIET_FLAGS: &[&str] = &[
     // History moves load the page again rather than restoring a cached one, so they behave the
     // same every time and never bring back a document from the previous test.
     "--disable-back-forward-cache",
+    // Every frame of a page shares its renderer, so cross-origin iframes (a payment form, an embed)
+    // can be reached through the page's own session, and pages build faster with fewer processes.
+    "--disable-site-isolation-trials",
+    "--disable-features=IsolateOrigins,site-per-process",
     "--metrics-recording-only",
     "--mute-audio",
     "--password-store=basic",
@@ -68,6 +72,26 @@ fn default_chrome() -> PathBuf {
     } else {
         "google-chrome"
     })
+}
+
+/// Chrome's flags: ours, then the caller's. Chrome reads only the last --disable-features, so
+/// every one given is merged into a single flag, keeping ours alongside the caller's.
+fn chrome_arguments(options: &LaunchOptions) -> Vec<String> {
+    let headless: &[&str] = if options.headless { &["--headless=new", "--disable-gpu", "--hide-scrollbars"] } else { &[] };
+    let mut disabled = Vec::new();
+    let mut arguments = Vec::new();
+
+    for argument in QUIET_FLAGS.iter().chain(headless).map(|flag| flag.to_string()).chain(options.args.iter().cloned()) {
+        match argument.strip_prefix("--disable-features=") {
+            Some(features) => disabled.extend(features.split(',').filter(|f| !f.is_empty()).map(str::to_owned)),
+            None => arguments.push(argument),
+        }
+    }
+
+    disabled.dedup();
+    arguments.push(format!("--disable-features={}", disabled.join(",")));
+
+    arguments
 }
 
 pub struct Browser {
@@ -115,14 +139,9 @@ impl Browser {
         command
             .arg("--remote-debugging-port=0")
             .arg(format!("--user-data-dir={}", profile.display()))
-            .args(QUIET_FLAGS);
-
-        if options.headless {
-            command.args(["--headless=new", "--disable-gpu", "--hide-scrollbars"]);
-        }
+            .args(chrome_arguments(&options));
 
         let mut child = command
-            .args(&options.args)
             .arg("about:blank")
             .stdout(Stdio::null())
             .stderr(Stdio::piped())
@@ -183,5 +202,20 @@ impl Browser {
         let _ = std::fs::remove_dir_all(&self.profile);
 
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn merges_every_disable_features_flag_into_one() {
+        let options = LaunchOptions { args: vec!["--disable-features=Translate".into(), "--lang=nl".into()], ..LaunchOptions::default() };
+        let arguments = chrome_arguments(&options);
+        let disabled: Vec<_> = arguments.iter().filter(|a| a.starts_with("--disable-features=")).collect();
+
+        assert_eq!(disabled, ["--disable-features=IsolateOrigins,site-per-process,Translate"]);
+        assert!(arguments.contains(&"--lang=nl".to_owned()));
     }
 }

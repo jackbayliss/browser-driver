@@ -11,7 +11,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::{Context as _, Result, bail};
-use driver_core::{Browser, LaunchOptions, Page, Step};
+use driver_core::{Browser, ClickOptions, LaunchOptions, Page, Step};
 use serde_json::{Map, Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{TcpListener, TcpStream};
@@ -133,26 +133,45 @@ async fn handle(browser: &Browser, pages: &mut HashMap<String, Page>, next_page:
 
     let page = pages.get(name).with_context(|| format!("no page {name}"))?;
 
+    // Commands that act on elements run in the main frame, or in the child frame named by id.
+    let frame = request.get("frame").and_then(Value::as_str);
+
     Ok(match cmd {
         "goto" => page.goto(string("url")?).await.map(|_| Value::Null)?,
         "back" => page.back().await.map(|_| Value::Null)?,
         "forward" => page.forward().await.map(|_| Value::Null)?,
-        "click" => page.click(string("selector")?).await.map(|_| Value::Null)?,
-        "fill" => page.fill(string("selector")?, string("text")?).await.map(|_| Value::Null)?,
+        "click" => {
+            let options: ClickOptions = serde_json::from_value(Value::Object(request.clone()))?;
+            page.click_in(frame, string("selector")?, &options).await.map(|_| Value::Null)?
+        }
+        "point" => match page.point_in(frame, string("selector")?).await? {
+            Some((x, y)) => json!({ "x": x, "y": y }),
+            None => Value::Null,
+        },
+        "fill" => page.fill_in(frame, string("selector")?, string("text")?).await.map(|_| Value::Null)?,
         "keys" => {
             let keys: Vec<driver_core::Keys> = serde_json::from_value(request.get("keys").cloned().unwrap_or_default())?;
-            page.keys(string("selector")?, &keys).await.map(|_| Value::Null)?
+            page.keys_in(frame, string("selector")?, &keys).await.map(|_| Value::Null)?
         }
         "run" => {
             let args = request.get("args").cloned().unwrap_or_else(|| json!([]));
             let read_only = request.get("readOnly").and_then(Value::as_bool).unwrap_or(true);
-            page.run(string("function")?, args, read_only).await?
+            page.run_in(frame, string("function")?, args, read_only).await?
+        }
+        "contentFrame" => json!(page.content_frame(frame, string("selector")?).await?),
+        "setFiles" => {
+            let files: Vec<String> = serde_json::from_value(request.get("files").cloned().unwrap_or_default())?;
+            page.set_files(frame, string("selector")?, &files).await.map(|_| Value::Null)?
+        }
+        "grantPermissions" => {
+            let permissions: Vec<String> = serde_json::from_value(request.get("permissions").cloned().unwrap_or_default())?;
+            page.grant_permissions(&permissions, request.get("origin").and_then(Value::as_str)).await.map(|_| Value::Null)?
         }
         "batch" => {
             let steps: Vec<Step> = serde_json::from_value(request.get("steps").cloned().unwrap_or_default())?;
             page.batch(&steps).await.map(|_| Value::Null)?
         }
-        "evaluate" => page.evaluate(string("expression")?).await?,
+        "evaluate" => page.evaluate_in(frame, string("expression")?).await?,
         "dialog" => page.dialog().unwrap_or(Value::Null),
         "handleDialog" => {
             let accept = request.get("accept").and_then(Value::as_bool).unwrap_or(true);

@@ -19,9 +19,10 @@ use PHPUnit\Framework\ExpectationFailedException;
  * messages for any objects the call made. This hands out the same kind of ids and turns each call
  * into driver commands, so Pest's own classes run unchanged on top.
  *
- * The ids: "browser-type@chromium", "browser@1", "browser-context@N", and "page@N" with its main
- * frame "frame@N" (one frame per page, as child frames aren't supported yet). Only the calls Pest's
- * API makes are handled; any other fails with a message naming it.
+ * The ids: "browser-type@chromium", "browser@1", "browser-context@N", "page@N" with its main frame
+ * "frame@N", child frames as "frame@M", element handles as "handle@N" and other values handed out
+ * by evaluateHandle() as "js-handle@N". Only the calls Pest's API makes are handled; any other
+ * fails with a message naming it.
  *
  * Playwright's rules for selectors, visibility and values live in runtime/playwright.js, which
  * runs in the page. Selectors are sent with a "pw=" prefix, or "pw!=" when Playwright's strict
@@ -41,6 +42,20 @@ final class PlaywrightProtocol
      */
     private const int DRAG_STEPS = 5;
 
+    /**
+     * Modifier keys as CDP counts them in its input events.
+     */
+    private const array MODIFIERS = ['Alt' => 1, 'Control' => 2, 'Meta' => 4, 'Shift' => 8];
+
+    /**
+     * Playwright key names for characters, as the driver types them.
+     */
+    private const array CHARACTERS = [
+        'Space' => ' ', 'Minus' => '-', 'Equal' => '=', 'Comma' => ',', 'Period' => '.', 'Slash' => '/',
+        'Backslash' => '\\', 'BracketLeft' => '[', 'BracketRight' => ']', 'Quote' => "'", 'Backquote' => '`',
+        'Semicolon' => ';',
+    ];
+
     private static ?self $instance = null;
 
     private ?Driver $driver = null;
@@ -48,18 +63,38 @@ final class PlaywrightProtocol
     private int $lastId = 0;
 
     /**
-     * Browser contexts, keyed by guid: their options, init scripts and pages.
+     * The browser's own user agent, without "Headless" in it, as Playwright reports Chrome's.
+     */
+    private ?string $userAgent = null;
+
+    /**
+     * Browser contexts, keyed by guid: their options, init scripts, cookies and pages.
      *
-     * @var array<string, array{options: array<string, mixed>, scripts: list<string>, pages: list<string>}>
+     * @var array<string, array{options: array<string, mixed>, scripts: list<string>, cookies: list<array<string, mixed>>, pages: list<string>}>
      */
     private array $contexts = [];
 
     /**
-     * Pages, keyed by page guid: the driver page, its context, and its init script identifiers.
+     * Pages, keyed by page guid: the driver page, its context, its init script identifiers, and
+     * the modifier keys held down on it.
      *
-     * @var array<string, array{page: Page, context: string, scripts: list<string>}>
+     * @var array<string, array{page: Page, context: string, scripts: list<string>, modifiers: list<string>}>
      */
     private array $pages = [];
+
+    /**
+     * Frames, keyed by frame guid: their page's guid, and their Chrome frame id (null for a main frame).
+     *
+     * @var array<string, array{page: string, frame: string|null}>
+     */
+    private array $frames = [];
+
+    /**
+     * Element and value handles, keyed by guid: the frame they belong to and their number in it.
+     *
+     * @var array<string, array{frame: string, id: int}>
+     */
+    private array $handles = [];
 
     public static function instance(): self
     {
@@ -84,6 +119,8 @@ final class PlaywrightProtocol
                 'browser-context' => $this->context($guid, $method, $params, $timeout),
                 'page' => $this->page($guid, $method, $params, $timeout),
                 'frame' => $this->frame($guid, $method, $params, $timeout),
+                'handle' => $this->handle($guid, $method, $params, $timeout),
+                'js-handle' => $this->jsHandle($guid, $method, $timeout),
                 default => $this->unsupported($guid, $method),
             };
         } catch (DriverException $exception) {
@@ -131,7 +168,7 @@ final class PlaywrightProtocol
             case 'newContext':
                 $id = ++$this->lastId;
                 $guid = 'browser-context@'.$id;
-                $this->contexts[$guid] = ['options' => $params, 'scripts' => [], 'pages' => []];
+                $this->contexts[$guid] = ['options' => $params, 'scripts' => [], 'cookies' => [], 'pages' => []];
 
                 return [
                     $this->created('browser@1', 'BrowserContext', $guid, ['tracing' => ['guid' => 'tracing@'.$id]]),
@@ -162,6 +199,8 @@ final class PlaywrightProtocol
 
                 return [$this->result(['disposable' => ['guid' => 'disposable@'.++$this->lastId]])];
             case 'addCookies':
+                array_push($this->contexts[$guid]['cookies'], ...$params['cookies']);
+
                 foreach ($this->contexts[$guid]['pages'] as $page) {
                     $this->pages[$page]['page']->cdp('Network.setCookies', ['cookies' => $params['cookies']]);
                 }
@@ -198,7 +237,20 @@ final class PlaywrightProtocol
 
                 return [$this->result(['response' => null])];
             case 'waitForLoadState':
-                return [$this->result([])]; // The driver's navigations already wait for the load event.
+                // Navigations already wait for the load event; network idle waits for the page's requests.
+                if (($params['state'] ?? 'load') === 'networkidle') {
+                    $page->run('settled');
+                }
+
+                return [$this->result([])];
+            case 'waitForURL':
+                $page->run('waitForUrl', [$params['url']]);
+
+                return [$this->result([])];
+            case 'waitForFunction':
+                $page->run('waitForPlaywright', [$params['expression'], $params['arg'] ?? null]);
+
+                return [$this->result([])];
             case 'setViewportSize':
                 $page->cdp('Emulation.setDeviceMetricsOverride', [
                     'width' => $params['viewportSize']['width'],
@@ -208,13 +260,15 @@ final class PlaywrightProtocol
                 ]);
 
                 return [$this->result([])];
-            case 'screenshot':
-                $path = tempnam(sys_get_temp_dir(), 'pest-screenshot-');
-                $page->screenshot($path);
-                $binary = base64_encode((string) file_get_contents($path));
-                @unlink($path);
+            case 'keyboardDown':
+            case 'keyboardUp':
+                $this->holdKey($guid, $params['key'], $method === 'keyboardDown');
 
-                return [$this->result(['binary' => $binary])];
+                return [$this->result([])];
+            case 'screenshot':
+                return [$this->result(['binary' => $this->screenshot($page, $params['fullPage'] ?? false)])];
+            case 'expectScreenshot':
+                return [$this->result(array_filter(['diff' => $this->diff($page, $params)]))];
             default:
                 return $this->unsupported($guid, $method);
         }
@@ -222,7 +276,7 @@ final class PlaywrightProtocol
 
     private function frame(string $guid, string $method, array $params, int $timeout): array
     {
-        $page = $this->driverPage($guid, $timeout);
+        $page = $this->framePage($guid, $timeout);
         $selector = isset($params['selector']) ? $this->selector($params['selector'], $params['strict'] ?? false) : '';
 
         switch ($method) {
@@ -232,10 +286,110 @@ final class PlaywrightProtocol
                 return [$this->result(['response' => null])];
             case 'evaluateExpression':
                 return [$this->result(['value' => $page->run('evaluatePlaywright', [$params['expression'], $params['arg'] ?? null], readOnly: false)])];
+            case 'evaluateExpressionHandle':
+                return $this->evaluateHandle($guid, $page, $params);
+            case 'waitForFunction':
+                $page->run('waitForPlaywright', [$params['expression'], $params['arg'] ?? null]);
+
+                return [$this->result([])];
             case 'title':
                 return [$this->result(['value' => $page->evaluate('document.title')])];
             case 'content':
                 return [$this->result(['value' => $page->evaluate('document.documentElement.outerHTML')])];
+            case 'setContent':
+                $page->run('setContent', [$params['html']], readOnly: false);
+
+                return [$this->result([])];
+            case 'addStyleTag':
+                $page->run('addStyleTag', [$params['content']], readOnly: false);
+
+                return [$this->result(['element' => null])];
+            case 'querySelector':
+                return $this->elementResult($guid, $page->run('playwright', ['querySelector', $selector, []]), 'element');
+            case 'querySelectorAll':
+                $handles = array_map(fn (int $id): string => $this->handleGuid($guid, $id), $page->run('playwright', ['querySelectorAll', $selector, []]));
+
+                return [
+                    ...array_map(fn (string $handle): array => $this->created($guid, 'ElementHandle', $handle, ['preview' => 'JSHandle@node']), $handles),
+                    $this->result(['elements' => array_map(fn (string $handle): array => ['guid' => $handle], $handles)]),
+                ];
+            case 'waitForSelector':
+                return $this->elementResult($guid, $page->run('playwright', ['waitForSelector', $selector, ['state' => $params['state'] ?? 'visible']]), 'element');
+            case 'highlight':
+                return [$this->result([])];
+            default:
+                return $this->elementMethod($guid, $page, $selector, $method, $params);
+        }
+    }
+
+    /**
+     * An element handle's methods: the same as a frame's for a selector, aimed at the one element.
+     */
+    private function handle(string $guid, string $method, array $params, int $timeout): array
+    {
+        $handle = $this->handles[$guid] ?? throw new DriverException(sprintf('The element %s has already been disposed.', $guid));
+        $page = $this->framePage($handle['frame'], $timeout);
+        $selector = 'handle='.$handle['id'];
+
+        switch ($method) {
+            case 'contentFrame':
+                $frame = $page->contentFrame($selector);
+
+                if ($frame === null) {
+                    return [$this->result([])];
+                }
+
+                $frameGuid = $this->frameGuid($this->frames[$handle['frame']]['page'], $frame);
+
+                return [
+                    $this->created($handle['frame'], 'Frame', $frameGuid, ['url' => '', 'name' => '', 'loadStates' => []]),
+                    $this->result(['frame' => ['guid' => $frameGuid]]),
+                ];
+            case 'ownerFrame':
+                return [$this->result(['frame' => ['guid' => $handle['frame']]])];
+            case 'screenshot':
+                return [$this->result(['binary' => $this->elementScreenshot($page, $selector)])];
+            case 'evaluateExpression':
+                return [$this->result(['value' => $page->run('evaluatePlaywright', [
+                    sprintf('(arg) => (%s)(globalThis.__driver.el(%d), arg)', $params['expression'], $handle['id']),
+                    $params['arg'] ?? null,
+                ], readOnly: false)])];
+            case 'dispose':
+                unset($this->handles[$guid]);
+
+                return [$this->result([])];
+            default:
+                return $this->elementMethod($handle['frame'], $page, $selector, $method, $params);
+        }
+    }
+
+    /**
+     * A value handed out by evaluateHandle().
+     */
+    private function jsHandle(string $guid, string $method, int $timeout): array
+    {
+        $handle = $this->handles[$guid] ?? throw new DriverException(sprintf('The handle %s has already been disposed.', $guid));
+        $page = $this->framePage($handle['frame'], $timeout);
+
+        switch ($method) {
+            case 'jsonValue':
+                return [$this->result(['value' => $page->run('jsonValue', [$handle['id']])])];
+            case 'dispose':
+                $page->run('dispose', [$handle['id']], readOnly: false);
+                unset($this->handles[$guid]);
+
+                return [$this->result([])];
+            default:
+                return $this->unsupported($guid, $method);
+        }
+    }
+
+    /**
+     * What frames and element handles both answer, for the element the selector finds.
+     */
+    private function elementMethod(string $frame, Page $page, string $selector, string $method, array $params): array
+    {
+        switch ($method) {
             case 'isVisible':
             case 'isHidden':
             case 'isEnabled':
@@ -247,18 +401,25 @@ final class PlaywrightProtocol
             case 'textContent':
             case 'innerText':
             case 'innerHTML':
+            case 'boundingBox':
                 return [$this->result(['value' => $page->run('playwright', [$method, $selector, $params])])];
-            case 'querySelector':
-                $handle = $page->run('playwright', ['querySelector', $selector, []]);
+            case 'focus':
+            case 'selectText':
+            case 'scrollIntoViewIfNeeded':
+            case 'dispatchEvent':
+                $page->run('playwright', [$method, $selector, $params], readOnly: false);
 
-                return $handle === null ? [$this->result([])] : [
-                    $this->created($guid, 'ElementHandle', 'handle@'.$handle, ['preview' => 'JSHandle@node']),
-                    $this->result(['element' => ['guid' => 'handle@'.$handle]]),
-                ];
+                return [$this->result([])];
+            case 'waitForElementState':
+                $page->run('playwright', ['waitForElementState', $selector, ['state' => $params['state']]]);
+
+                return [$this->result([])];
             case 'selectOption':
                 return [$this->result(['values' => $page->run('playwright', ['selectOption', $selector, ['options' => $params['options'] ?? []]], readOnly: false)])];
             case 'click':
-                $page->click($selector);
+            case 'dblclick':
+            case 'tap':
+                $page->click($selector, $this->clickOptions($frame, $params, $method === 'dblclick' ? 2 : 1));
 
                 return [$this->result([])];
             case 'fill':
@@ -268,11 +429,11 @@ final class PlaywrightProtocol
 
                 return [$this->result([])];
             case 'type':
-                $page->keys($selector, [$params['text']]);
+                $this->type($frame, $page, $selector, $params['text'], (int) ($params['delay'] ?? 0));
 
                 return [$this->result([])];
             case 'press':
-                $page->keys($selector, [$this->key($params['key'])]);
+                $page->keys($selector, [$this->chord($frame, $this->keyOf($params['key']))]);
 
                 return [$this->result([])];
             case 'check':
@@ -293,7 +454,7 @@ final class PlaywrightProtocol
 
                 return [$this->result([])];
             default:
-                return $this->unsupported($guid, $method);
+                return $this->unsupported($frame, $method);
         }
     }
 
@@ -306,10 +467,17 @@ final class PlaywrightProtocol
         $guid = 'page@'.$id;
         $options = $this->contexts[$context]['options'];
 
-        $this->pages[$guid] = ['page' => $this->driver()->newPage($timeout), 'context' => $context, 'scripts' => []];
+        $this->pages[$guid] = ['page' => $this->driver()->newPage($timeout), 'context' => $context, 'scripts' => [], 'modifiers' => []];
+        $this->frames['frame@'.$id] = ['page' => $guid, 'frame' => null];
         $this->contexts[$context]['pages'][] = $guid;
 
-        $this->emulate($this->pages[$guid]['page'], $options);
+        $page = $this->pages[$guid]['page'];
+
+        $this->emulate($page, $options);
+
+        if ($this->contexts[$context]['cookies'] !== []) {
+            $page->cdp('Network.setCookies', ['cookies' => $this->contexts[$context]['cookies']]);
+        }
 
         foreach ($this->contexts[$context]['scripts'] as $source) {
             $this->addInitScript($guid, $source);
@@ -327,8 +495,8 @@ final class PlaywrightProtocol
     }
 
     /**
-     * Apply a context's viewport, locale, timezone, colour scheme and user agent to a page. Pages
-     * are recycled, so every override is set afresh rather than left from the last test.
+     * Apply a context's viewport, touch, locale, timezone, colour scheme, user agent, geolocation
+     * and permissions to a page. The driver undoes all of them when the page is released.
      */
     private function emulate(Page $page, array $options): void
     {
@@ -339,12 +507,11 @@ final class PlaywrightProtocol
                 'deviceScaleFactor' => $options['deviceScaleFactor'] ?? 1,
                 'mobile' => $options['isMobile'] ?? false,
             ]);
-        } else {
-            $page->cdp('Emulation.clearDeviceMetricsOverride');
         }
 
-        // Chrome refuses a locale override while one is in effect, so clear it first.
-        $page->cdp('Emulation.setLocaleOverride');
+        if ($options['hasTouch'] ?? false) {
+            $page->cdp('Emulation.setTouchEmulationEnabled', ['enabled' => true]);
+        }
 
         if (isset($options['locale'])) {
             $page->cdp('Emulation.setLocaleOverride', ['locale' => $options['locale']]);
@@ -358,10 +525,22 @@ final class PlaywrightProtocol
             $page->cdp('Emulation.setEmulatedMedia', ['features' => [['name' => 'prefers-color-scheme', 'value' => $options['colorScheme']]]]);
         }
 
-        $userAgent = $options['userAgent'] ?? $this->configuredUserAgent();
+        // The user agent override also carries the languages navigator.languages reports.
+        $page->cdp('Emulation.setUserAgentOverride', array_filter([
+            'userAgent' => $options['userAgent'] ?? $this->configuredUserAgent() ?? $this->userAgent($page),
+            'acceptLanguage' => $options['locale'] ?? null,
+        ]));
 
-        if ($userAgent !== null) {
-            $page->cdp('Emulation.setUserAgentOverride', ['userAgent' => $userAgent, 'acceptLanguage' => $options['locale'] ?? '']);
+        if (isset($options['geolocation'])) {
+            $page->cdp('Emulation.setGeolocationOverride', [
+                'latitude' => $options['geolocation']['latitude'],
+                'longitude' => $options['geolocation']['longitude'],
+                'accuracy' => $options['geolocation']['accuracy'] ?? 0,
+            ]);
+        }
+
+        if (($options['permissions'] ?? []) !== []) {
+            $page->grantPermissions($options['permissions']);
         }
     }
 
@@ -372,6 +551,11 @@ final class PlaywrightProtocol
     private function configuredUserAgent(): ?string
     {
         return Closure::bind(static fn (): ?string => Playwright::$userAgent, null, Playwright::class)();
+    }
+
+    private function userAgent(Page $page): string
+    {
+        return $this->userAgent ??= str_replace('HeadlessChrome', 'Chrome', $page->cdp('Browser.getVersion')['userAgent']);
     }
 
     private function addInitScript(string $page, string $source): void
@@ -408,7 +592,74 @@ final class PlaywrightProtocol
 
         $page->release();
 
+        $frames = array_keys(array_filter($this->frames, fn (array $frame): bool => $frame['page'] === $guid));
+        $this->handles = array_filter($this->handles, fn (array $handle): bool => ! in_array($handle['frame'], $frames, true));
+        $this->frames = array_diff_key($this->frames, array_flip($frames));
+
         unset($this->pages[$guid]);
+    }
+
+    /**
+     * Run evaluateHandle(): an element comes back as an element handle, anything else as a value
+     * kept in the page for jsonValue().
+     */
+    private function evaluateHandle(string $frame, Page $page, array $params): array
+    {
+        $handle = $page->run('evaluatePlaywrightHandle', [$params['expression'], $params['arg'] ?? null], readOnly: false);
+
+        if (isset($handle['element'])) {
+            return $this->elementResult($frame, $handle['element'], 'handle');
+        }
+
+        $guid = 'js-handle@'.++$this->lastId;
+        $this->handles[$guid] = ['frame' => $frame, 'id' => $handle['value']];
+
+        return [
+            $this->created($frame, 'JSHandle', $guid, ['preview' => 'JSHandle']),
+            $this->result(['handle' => ['guid' => $guid]]),
+        ];
+    }
+
+    /**
+     * The messages for an element the page handed out by number, or for none.
+     */
+    private function elementResult(string $frame, ?int $id, string $key): array
+    {
+        if ($id === null) {
+            return [$this->result([])];
+        }
+
+        $guid = $this->handleGuid($frame, $id);
+
+        return [
+            $this->created($frame, 'ElementHandle', $guid, ['preview' => 'JSHandle@node']),
+            $this->result([$key => ['guid' => $guid]]),
+        ];
+    }
+
+    private function handleGuid(string $frame, int $id): string
+    {
+        $guid = 'handle@'.++$this->lastId;
+        $this->handles[$guid] = ['frame' => $frame, 'id' => $id];
+
+        return $guid;
+    }
+
+    /**
+     * The guid for a child frame of the page, the same one each time it's asked for.
+     */
+    private function frameGuid(string $page, string $frame): string
+    {
+        foreach ($this->frames as $guid => $known) {
+            if ($known['page'] === $page && $known['frame'] === $frame) {
+                return $guid;
+            }
+        }
+
+        $guid = 'frame@'.++$this->lastId;
+        $this->frames[$guid] = ['page' => $page, 'frame' => $frame];
+
+        return $guid;
     }
 
     /**
@@ -425,6 +676,93 @@ final class PlaywrightProtocol
         if ($page->run('playwright', ['isChecked', $selector, []]) !== $checked) {
             throw new DriverException('Clicking the checkbox did not change its state');
         }
+    }
+
+    /**
+     * Click options as the driver takes them: the button, the count, and the modifiers given or held.
+     *
+     * @return array{button: string, clickCount: int, modifiers: int}
+     */
+    private function clickOptions(string $frame, array $params, int $clickCount): array
+    {
+        $modifiers = array_merge($params['modifiers'] ?? [], $this->pages[$this->frames[$frame]['page']]['modifiers']);
+
+        return [
+            'button' => $params['button'] ?? 'left',
+            'clickCount' => (int) ($params['clickCount'] ?? $clickCount),
+            'modifiers' => array_sum(array_map(fn (string $key): int => self::MODIFIERS[$this->modifierName($key)] ?? 0, array_unique($modifiers))),
+        ];
+    }
+
+    /**
+     * Press or release a key on the page. A modifier stays held for the keys and clicks that
+     * follow, until it's released, as Playwright's keyboard.down() holds it.
+     */
+    private function holdKey(string $guid, string $key, bool $down): void
+    {
+        $name = $this->modifierName($key);
+
+        if (isset(self::MODIFIERS[$name])) {
+            $held = array_values(array_diff($this->pages[$guid]['modifiers'], [$name]));
+            $this->pages[$guid]['modifiers'] = $down ? [...$held, $name] : $held;
+        }
+
+        $this->pages[$guid]['page']->cdp('Input.dispatchKeyEvent', [
+            'type' => $down ? 'rawKeyDown' : 'keyUp',
+            'key' => $name,
+            'modifiers' => array_sum(array_map(fn (string $held): int => self::MODIFIERS[$held], $this->pages[$guid]['modifiers'])),
+        ]);
+    }
+
+    private function modifierName(string $key): string
+    {
+        return $key === 'ControlOrMeta' ? (PHP_OS_FAMILY === 'Darwin' ? 'Meta' : 'Control') : $key;
+    }
+
+    /**
+     * Type text a key at a time, waiting between keys when a delay is given, as typeSlowly() does.
+     */
+    private function type(string $frame, Page $page, string $selector, string $text, int $delay): void
+    {
+        if ($delay <= 0) {
+            $page->keys($selector, [$this->chord($frame, $text)]);
+
+            return;
+        }
+
+        foreach (mb_str_split($text) as $character) {
+            $page->keys($selector, [$this->chord($frame, $character)]);
+            usleep($delay * 1000);
+        }
+    }
+
+    /**
+     * Keys to type, with the modifiers held on the frame's page pressed along with them.
+     */
+    private function chord(string $frame, string|array $keys): string|array
+    {
+        $held = array_map(fn (string $key): string => '{'.strtolower($key).'}', $this->pages[$this->frames[$frame]['page']]['modifiers']);
+
+        return $held === [] ? $keys : [...$held, ...(array) $keys];
+    }
+
+    /**
+     * A Playwright key ("Tab", "ArrowDown", "KeyA", "Control+a") as the driver's keys take it: a
+     * character, a named key in braces, or a combination as a chord.
+     */
+    private function keyOf(string $key): string|array
+    {
+        $parts = array_map(function (string $part): string {
+            return match (true) {
+                mb_strlen($part) === 1 => $part,
+                isset(self::CHARACTERS[$part]) => self::CHARACTERS[$part],
+                (bool) preg_match('/^Key([A-Z])$/', $part, $letter) => strtolower($letter[1]),
+                (bool) preg_match('/^Digit(\d)$/', $part, $digit) => $digit[1],
+                default => '{'.strtolower((string) preg_replace('/(?<!^)[A-Z]/', '_$0', $this->modifierName($part))).'}',
+            };
+        }, $key === '+' ? ['+'] : explode('+', $key));
+
+        return count($parts) === 1 ? $parts[0] : $parts;
     }
 
     /**
@@ -457,7 +795,7 @@ final class PlaywrightProtocol
      */
     private function pointOf(Page $page, string $selector): array
     {
-        $point = $page->run('point', [$selector]);
+        $point = $page->point($selector) ?? throw new DriverException("{$selector} can't be pointed at");
 
         return [$point['x'], $point['y']];
     }
@@ -480,6 +818,78 @@ final class PlaywrightProtocol
     }
 
     /**
+     * A PNG of the viewport, or of the whole page, base64 encoded as Playwright sends it.
+     */
+    private function screenshot(Page $page, bool $fullPage): string
+    {
+        if (! $fullPage) {
+            return $page->cdp('Page.captureScreenshot', ['format' => 'png'])['data'];
+        }
+
+        $size = $page->cdp('Page.getLayoutMetrics')['cssContentSize'];
+
+        return $page->cdp('Page.captureScreenshot', [
+            'format' => 'png',
+            'captureBeyondViewport' => true,
+            'clip' => ['x' => 0, 'y' => 0, 'width' => ceil($size['width']), 'height' => ceil($size['height']), 'scale' => 1],
+        ])['data'];
+    }
+
+    /**
+     * A PNG of just the element, scrolled into view first.
+     */
+    private function elementScreenshot(Page $page, string $selector): string
+    {
+        $page->run('playwright', ['scrollIntoViewIfNeeded', $selector, []], readOnly: false);
+
+        $box = $page->run('playwright', ['boundingBox', $selector, []]) ?? throw new DriverException("{$selector} is not visible");
+        $scroll = $page->evaluate('[scrollX, scrollY]');
+
+        return $page->cdp('Page.captureScreenshot', [
+            'format' => 'png',
+            'captureBeyondViewport' => true,
+            'clip' => ['x' => $box['x'] + $scroll[0], 'y' => $box['y'] + $scroll[1], 'width' => $box['width'], 'height' => $box['height'], 'scale' => 1],
+        ])['data'];
+    }
+
+    /**
+     * For a screenshot that didn't match its snapshot: an image of the pixels that differ, marked
+     * in red, when GD is there to draw it.
+     */
+    private function diff(Page $page, array $params): ?string
+    {
+        if (! function_exists('imagecreatefromstring')) {
+            return null;
+        }
+
+        $actual = imagecreatefromstring(base64_decode($this->screenshot($page, $params['fullPage'] ?? false)));
+        $expected = imagecreatefromstring(base64_decode($params['expected']));
+
+        if ($actual === false || $expected === false) {
+            return null;
+        }
+
+        [$width, $height] = [max(imagesx($actual), imagesx($expected)), max(imagesy($actual), imagesy($expected))];
+        $diff = imagecreatetruecolor($width, $height);
+        $red = imagecolorallocate($diff, 255, 0, 0);
+        $grey = imagecolorallocate($diff, 230, 230, 230);
+
+        for ($x = 0; $x < $width; $x++) {
+            for ($y = 0; $y < $height; $y++) {
+                $same = $x < imagesx($actual) && $y < imagesy($actual) && $x < imagesx($expected) && $y < imagesy($expected)
+                    && imagecolorat($actual, $x, $y) === imagecolorat($expected, $x, $y);
+
+                imagesetpixel($diff, $x, $y, $same ? $grey : $red);
+            }
+        }
+
+        ob_start();
+        imagepng($diff);
+
+        return base64_encode((string) ob_get_clean());
+    }
+
+    /**
      * Put files in a file input. Pest sends their contents, so they're written out for Chrome to read.
      */
     private function setInputFiles(Page $page, string $selector, array $payloads, array $localPaths): void
@@ -493,25 +903,7 @@ final class PlaywrightProtocol
             file_put_contents($files[] = $directory.DIRECTORY_SEPARATOR.basename($payload['name']), base64_decode($payload['buffer']));
         }
 
-        $page->run('playwright', ['isEnabled', $selector, []]); // Waits for the input to be there.
-        $handle = $page->run('handleOf', [$selector]);
-        $object = $page->cdp('Runtime.evaluate', ['expression' => sprintf('globalThis.__driver.el(%d)', $handle)]);
-
-        $page->cdp('DOM.setFileInputFiles', ['files' => $files, 'objectId' => $object['result']['objectId']]);
-    }
-
-    /**
-     * A Playwright key ("Tab", "ArrowDown", "Control+a") as the driver's keys take it: named keys
-     * in braces, snake case, and a combination as a chord.
-     */
-    private function key(string $key): string|array
-    {
-        $parts = array_map(
-            static fn (string $part): string => mb_strlen($part) === 1 ? $part : '{'.strtolower((string) preg_replace('/(?<!^)[A-Z]/', '_$0', $part)).'}',
-            $key === '+' ? ['+'] : explode('+', $key),
-        );
-
-        return count($parts) === 1 ? $parts[0] : $parts;
+        $page->attach($selector, $files);
     }
 
     private function selector(string $selector, bool $strict): string
@@ -520,16 +912,25 @@ final class PlaywrightProtocol
     }
 
     /**
-     * The driver page behind a page or frame guid, with the call's timeout applied.
+     * The driver page behind a page guid, with the call's timeout applied.
      */
     private function driverPage(string $guid, int $timeout): Page
     {
-        $page = $this->pages['page@'.substr($guid, strpos($guid, '@') + 1)]['page']
-            ?? throw new DriverException(sprintf('The page for %s has already been closed.', $guid));
+        $page = $this->pages[$guid]['page'] ?? throw new DriverException(sprintf('The page for %s has already been closed.', $guid));
 
         $page->timeout = $timeout;
 
         return $page;
+    }
+
+    /**
+     * The driver page behind a frame guid, scoped to the frame, with the call's timeout applied.
+     */
+    private function framePage(string $guid, int $timeout): Page
+    {
+        $frame = $this->frames[$guid] ?? throw new DriverException(sprintf('The frame %s has already been closed.', $guid));
+
+        return $this->driverPage($frame['page'], $timeout)->inFrame($frame['frame']);
     }
 
     private function driver(): Driver

@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, LazyLock, Mutex};
 use std::time::Duration;
@@ -26,6 +26,25 @@ const NAVIGATION_ERRORS: &[&str] = &[
     "Inspected target navigated or closed",
     "driver runtime missing",
 ];
+
+/// The error Chrome gives for an execution context that's gone, as a frame's is when it navigates.
+const STALE_CONTEXT: &str = "Cannot find context with specified id";
+
+/// How a click is made: which button, how many presses (2 for a double click), and which
+/// modifier keys are held (Alt 1, Control 2, Meta 4, Shift 8, as CDP counts them).
+#[derive(Clone, Debug, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct ClickOptions {
+    pub button: String,
+    pub click_count: u32,
+    pub modifiers: u32,
+}
+
+impl Default for ClickOptions {
+    fn default() -> Self {
+        Self { button: "left".into(), click_count: 1, modifiers: 0 }
+    }
+}
 
 #[derive(Clone, Copy, Debug, Default)]
 struct LoadState {
@@ -99,6 +118,8 @@ pub struct Page {
     dialog: watch::Receiver<Option<Value>>,
     listener: JoinHandle<()>,
     timeout_ms: u64,
+    /// The main-world execution context of each child frame commands have run in, by frame id.
+    contexts: Mutex<HashMap<String, i64>>,
 }
 
 impl Page {
@@ -150,6 +171,7 @@ impl Page {
             dialog,
             listener,
             timeout_ms: 5_000,
+            contexts: Mutex::default(),
         })
     }
 
@@ -185,42 +207,80 @@ impl Page {
     /// Clicks with real, trusted mouse events once the element is visible, enabled, still and uncovered.
     /// If the click submits a form or follows a link, waits for the new page to load.
     pub async fn click(&self, selector: &str) -> Result<()> {
-        let point = self.run("point", json!([selector, self.timeout_ms]), true).await?;
+        self.click_in(None, selector, &ClickOptions::default()).await
+    }
 
+    /// Clicks an element of the given frame (the main frame when None), with any button, count
+    /// and modifiers.
+    pub async fn click_in(&self, frame: Option<&str>, selector: &str, options: &ClickOptions) -> Result<()> {
         // An option was chosen in the page rather than clicked.
-        if point["chosen"].as_bool() == Some(true) {
+        let Some((x, y)) = self.point_in(frame, selector).await? else {
             return Ok(());
+        };
+
+        let mut input = vec![self.send("Input.dispatchMouseEvent", json!({ "type": "mouseMoved", "x": x, "y": y, "modifiers": options.modifiers }))];
+
+        for count in 1..=options.click_count.max(1) {
+            for kind in ["mousePressed", "mouseReleased"] {
+                input.push(self.send(
+                    "Input.dispatchMouseEvent",
+                    json!({ "type": kind, "x": x, "y": y, "button": options.button, "clickCount": count, "modifiers": options.modifiers }),
+                ));
+            }
         }
-
-        let (x, y) = (&point["x"], &point["y"]);
-
-        let moved = json!({ "type": "mouseMoved", "x": x, "y": y });
-        let pressed = json!({ "type": "mousePressed", "x": x, "y": y, "button": "left", "clickCount": 1 });
-        let released = json!({ "type": "mouseReleased", "x": x, "y": y, "button": "left", "clickCount": 1 });
 
         let mut events = self.connection.events();
         let before = *self.load.borrow();
 
-        let input = async {
-            tokio::try_join!(
-                self.call("Input.dispatchMouseEvent", moved),
-                self.call("Input.dispatchMouseEvent", pressed),
-                self.call("Input.dispatchMouseEvent", released),
-            )
-        };
-
-        if self.unless_dialog(input).await?.is_none() {
+        if self.unless_dialog(futures_util::future::try_join_all(input)).await?.is_none() {
             return Ok(());
         }
 
         self.follow_navigation(&mut events, before, || format!("clicking {selector}")).await
     }
 
+    /// The viewport point to click the element at, once it's clickable, or None for an option,
+    /// which is chosen in the page instead. An element in a child frame is placed by its frame.
+    pub async fn point_in(&self, frame: Option<&str>, selector: &str) -> Result<Option<(f64, f64)>> {
+        let point = self.run_in(frame, "point", json!([selector, self.timeout_ms, frame.is_some()]), true).await?;
+
+        if point["chosen"].as_bool() == Some(true) {
+            return Ok(None);
+        }
+
+        let (mut x, mut y) = (point["x"].as_f64().unwrap_or_default(), point["y"].as_f64().unwrap_or_default());
+
+        if let Some(frame) = frame {
+            let (left, top) = self.frame_origin(frame).await?;
+            x += left;
+            y += top;
+        }
+
+        Ok(Some((x, y)))
+    }
+
+    /// Where a child frame's viewport sits in the page's, scrolling its iframe into view first.
+    async fn frame_origin(&self, frame: &str) -> Result<(f64, f64)> {
+        let owner = self.call("DOM.getFrameOwner", json!({ "frameId": frame })).await?;
+        let node = json!({ "backendNodeId": owner["backendNodeId"] });
+
+        let _ = self.call("DOM.scrollIntoViewIfNeeded", node.clone()).await;
+        let model = self.call("DOM.getBoxModel", node).await?;
+        let content = model.pointer("/model/content").and_then(Value::as_array).context("the frame has no box")?;
+
+        Ok((content[0].as_f64().unwrap_or_default(), content[1].as_f64().unwrap_or_default()))
+    }
+
     /// Types the sequence into the element with trusted key events, all sent in one burst. Text,
     /// "{enter}"-style named keys and chords, as Dusk's keys() takes them. If a key submits a form,
     /// waits for the new page to load.
     pub async fn keys(&self, selector: &str, sequence: &[Keys]) -> Result<()> {
-        self.run("focusEnd", json!([selector, self.timeout_ms]), true).await?;
+        self.keys_in(None, selector, sequence).await
+    }
+
+    /// Types into an element of the given frame (the main frame when None).
+    pub async fn keys_in(&self, frame: Option<&str>, selector: &str, sequence: &[Keys]) -> Result<()> {
+        self.run_in(frame, "focusEnd", json!([selector, self.timeout_ms]), true).await?;
 
         let mut events = self.connection.events();
         let before = *self.load.borrow();
@@ -332,7 +392,12 @@ impl Page {
 
     /// Replaces the field's contents with trusted text input.
     pub async fn fill(&self, selector: &str, text: &str) -> Result<()> {
-        self.run("focus", json!([selector, self.timeout_ms]), true).await?;
+        self.fill_in(None, selector, text).await
+    }
+
+    /// Fills a field of the given frame (the main frame when None).
+    pub async fn fill_in(&self, frame: Option<&str>, selector: &str, text: &str) -> Result<()> {
+        self.run_in(frame, "focus", json!([selector, self.timeout_ms]), true).await?;
 
         if text.is_empty() {
             self.call("Input.dispatchKeyEvent", json!({ "type": "keyDown", "key": "Delete", "code": "Delete", "windowsVirtualKeyCode": 46 })).await?;
@@ -442,16 +507,129 @@ impl Page {
     /// Evaluates a JavaScript expression and returns its value, awaiting it if it's a promise.
     /// A dialog the script opens blocks the page, so that's the end of it: the dialog is left to handle.
     pub async fn evaluate(&self, expression: &str) -> Result<Value> {
-        let evaluated = self.call("Runtime.evaluate", json!({ "expression": expression, "awaitPromise": true, "returnByValue": true }));
+        self.evaluate_in(None, expression).await
+    }
 
-        let Some(result) = self.unless_dialog(evaluated).await? else {
-            return Ok(Value::Null);
+    /// Evaluates in the given frame (the main frame when None). A frame that navigated since its
+    /// context was looked up is looked up again.
+    pub async fn evaluate_in(&self, frame: Option<&str>, expression: &str) -> Result<Value> {
+        let mut params = json!({ "expression": expression, "awaitPromise": true, "returnByValue": true });
+
+        let result = loop {
+            if let Some(frame) = frame {
+                params["contextId"] = json!(self.context_of(frame).await?);
+            }
+
+            match self.unless_dialog(self.call("Runtime.evaluate", params.clone())).await {
+                Ok(Some(result)) => break result,
+                Ok(None) => return Ok(Value::Null),
+                Err(error) if frame.is_some() && error.to_string().contains(STALE_CONTEXT) => {
+                    self.contexts.lock().unwrap().remove(frame.unwrap_or_default());
+                }
+                Err(error) => return Err(error),
+            }
         };
 
         match result.get("exceptionDetails") {
             Some(details) => Err(anyhow!(describe_exception(details))),
             None => Ok(result.pointer("/result/value").cloned().unwrap_or(Value::Null)),
         }
+    }
+
+    /// The id of a child frame's main-world execution context, once it has one. Chrome lists every
+    /// context when Runtime is enabled, so it's switched on just long enough to hear them.
+    async fn context_of(&self, frame: &str) -> Result<i64> {
+        if let Some(id) = self.contexts.lock().unwrap().get(frame) {
+            return Ok(*id);
+        }
+
+        let mut events = self.connection.events();
+        self.call("Runtime.enable", json!({})).await?;
+
+        let found = timeout(self.timeout(), async {
+            loop {
+                let event = match events.recv().await {
+                    Ok(event) => event,
+                    Err(broadcast::error::RecvError::Lagged(_)) => continue,
+                    Err(broadcast::error::RecvError::Closed) => bail!("the connection to Chrome closed"),
+                };
+
+                if event.method != "Runtime.executionContextCreated" || event.session_id.as_deref() != Some(&*self.session_id) {
+                    continue;
+                }
+
+                let context = &event.params["context"];
+                let aux = &context["auxData"];
+
+                if aux["isDefault"].as_bool() != Some(true) {
+                    continue;
+                }
+
+                let (Some(id), Some(owner)) = (context["id"].as_i64(), aux["frameId"].as_str()) else { continue };
+                self.contexts.lock().unwrap().insert(owner.to_owned(), id);
+
+                if owner == frame {
+                    return Ok(id);
+                }
+            }
+        })
+        .await;
+
+        let _ = self.call("Runtime.disable", json!({})).await;
+
+        found.with_context(|| format!("timed out waiting for frame {frame} to load"))?
+    }
+
+    /// The id of the frame shown by an iframe (or frame) element, found in the given frame.
+    pub async fn content_frame(&self, frame: Option<&str>, selector: &str) -> Result<Option<String>> {
+        let Some(object) = self.object_in(frame, selector).await? else {
+            return Ok(None);
+        };
+
+        let node = self.call("DOM.describeNode", json!({ "objectId": object })).await?;
+        let _ = self.call("Runtime.releaseObject", json!({ "objectId": object })).await;
+
+        Ok(node.pointer("/node/frameId").and_then(Value::as_str).map(str::to_owned))
+    }
+
+    /// Puts files in a file input of the given frame, as if chosen in the file picker.
+    pub async fn set_files(&self, frame: Option<&str>, selector: &str, files: &[String]) -> Result<()> {
+        self.run_in(frame, "present", json!([selector, self.timeout_ms]), true).await?;
+
+        let object = self.object_in(frame, selector).await?.with_context(|| format!("{selector} was not found"))?;
+        let set = self.cdp("DOM.setFileInputFiles", json!({ "files": files, "objectId": object })).await;
+        let _ = self.call("Runtime.releaseObject", json!({ "objectId": object })).await;
+
+        set.map(drop)
+    }
+
+    /// A remote reference to the element, for CDP commands that act on DOM nodes.
+    async fn object_in(&self, frame: Option<&str>, selector: &str) -> Result<Option<String>> {
+        let mut params = json!({ "expression": format!("globalThis.__driver.pick({})", json!(selector)) });
+
+        if let Some(frame) = frame {
+            params["contextId"] = json!(self.context_of(frame).await?);
+        }
+
+        let result = self.call("Runtime.evaluate", params).await?;
+
+        if let Some(details) = result.get("exceptionDetails") {
+            bail!(describe_exception(details));
+        }
+
+        Ok(result.pointer("/result/objectId").and_then(Value::as_str).map(str::to_owned))
+    }
+
+    /// Grants permissions (geolocation, notifications...) to the page's context, for every origin
+    /// or just the given one. They're taken back when the page is reset.
+    pub async fn grant_permissions(&self, permissions: &[String], origin: Option<&str>) -> Result<()> {
+        let mut params = json!({ "permissions": permissions, "browserContextId": self.context_id });
+
+        if let Some(origin) = origin {
+            params["origin"] = json!(origin);
+        }
+
+        self.connection.call(None, "Browser.grantPermissions", params).await.map(drop)
     }
 
     /// Leaves the page as good as new for the next test, which starts with goto(): the old
@@ -467,9 +645,10 @@ impl Page {
             self.call("Emulation.setScriptExecutionDisabled", json!({ "value": true })),
             self.call("Page.stopLoading", json!({})),
             self.call("Page.resetNavigationHistory", json!({})),
-            self.call("Emulation.clearDeviceMetricsOverride", json!({})),
+            self.reset_emulation(),
         )?;
         self.frozen.store(true, Ordering::Relaxed);
+        self.contexts.lock().unwrap().clear();
 
         let origins: Vec<String> = self.origins.lock().unwrap().drain().collect();
         let clear_origins = futures_util::future::try_join_all(origins.iter().map(|origin| {
@@ -479,6 +658,23 @@ impl Page {
         tokio::try_join!(self.call("Network.clearBrowserCookies", json!({})), clear_origins)?;
 
         Ok(())
+    }
+
+    /// Undoes every override a test can set through the driver or CDP: viewport, locale, timezone,
+    /// media, geolocation, user agent and permissions, so the next test sees a plain browser.
+    async fn reset_emulation(&self) -> Result<Value> {
+        tokio::try_join!(
+            self.call("Emulation.clearDeviceMetricsOverride", json!({})),
+            self.call("Emulation.setLocaleOverride", json!({})),
+            self.call("Emulation.setTimezoneOverride", json!({ "timezoneId": "" })),
+            self.call("Emulation.setEmulatedMedia", json!({ "media": "", "features": [] })),
+            self.call("Emulation.clearGeolocationOverride", json!({})),
+            self.call("Emulation.setUserAgentOverride", json!({ "userAgent": "" })),
+            self.call("Emulation.setTouchEmulationEnabled", json!({ "enabled": false })),
+            self.connection.call(None, "Browser.resetPermissions", json!({ "browserContextId": self.context_id })),
+        )?;
+
+        Ok(Value::Null)
     }
 
     pub async fn close(self) -> Result<()> {
@@ -492,12 +688,17 @@ impl Page {
     /// Calls a function of the in-page runtime with the given arguments. Read-only calls are
     /// retried when a navigation destroys the page mid-call; calls that change the page are not.
     pub async fn run(&self, function: &str, args: Value, retry_on_navigation: bool) -> Result<Value> {
+        self.run_in(None, function, args, retry_on_navigation).await
+    }
+
+    /// Calls a function of the runtime in the given frame (the main frame when None).
+    pub async fn run_in(&self, frame: Option<&str>, function: &str, args: Value, retry_on_navigation: bool) -> Result<Value> {
         let expression = format!(
             "(globalThis.__driver ?? (() => {{ throw new Error('driver runtime missing') }})()).{function}(...{args})"
         );
 
         loop {
-            match self.evaluate(&expression).await {
+            match self.evaluate_in(frame, &expression).await {
                 Err(error) if retry_on_navigation && is_navigation(&error.to_string()) => self.settle().await?,
                 result => return result,
             }

@@ -5,20 +5,45 @@ namespace BrowserDriver;
 class Page
 {
     /**
-     * Create a new page instance.
-     */
-    /**
      * Whether this page has been sent anywhere yet. A recycled page still shows the last test's
      * frozen document until then, and a frozen document runs no scripts.
      */
     public bool $visited = false;
 
+    /**
+     * The child frame element commands run in, by its Chrome frame id, or null for the main frame.
+     */
+    protected ?string $frame = null;
+
+    /**
+     * Create a new page instance.
+     */
     public function __construct(
         protected Driver $driver,
         public readonly string $id,
         public int $timeout = 5000,
     ) {
         //
+    }
+
+    /**
+     * Get the page scoped to one of its child frames, by the frame id contentFrame() gives, or
+     * back to its main frame with null. Element commands then find and act on elements there.
+     */
+    public function inFrame(?string $frame): static
+    {
+        $page = clone $this;
+        $page->frame = $frame;
+
+        return $page;
+    }
+
+    /**
+     * The frame id of the page shown by the iframe the selector finds, or null if there is none.
+     */
+    public function contentFrame(string $selector): ?string
+    {
+        return $this->send('contentFrame', ['selector' => $selector]);
     }
 
     /**
@@ -50,10 +75,47 @@ class Page
 
     /**
      * Click the element with trusted mouse events once it's visible, enabled, still and uncovered.
+     *
+     * Options: button (left, right or middle), clickCount (2 for a double click), and modifiers,
+     * the keys held down as CDP counts them (Alt 1, Control 2, Meta 4, Shift 8).
+     *
+     * @param  array{button?: string, clickCount?: int, modifiers?: int}  $options
      */
-    public function click(string $selector): static
+    public function click(string $selector, array $options = []): static
     {
-        return $this->tap('click', ['selector' => $selector]);
+        return $this->tap('click', ['selector' => $selector] + $options);
+    }
+
+    /**
+     * The point in the viewport the element would be clicked at, once it can be, or null for an
+     * option, which is chosen rather than clicked.
+     *
+     * @return array{x: float, y: float}|null
+     */
+    public function point(string $selector): ?array
+    {
+        return $this->send('point', ['selector' => $selector]);
+    }
+
+    /**
+     * Put files in the file input, as if they were chosen in the file picker.
+     *
+     * @param  list<string>  $files
+     */
+    public function attach(string $selector, array $files): static
+    {
+        return $this->tap('setFiles', ['selector' => $selector, 'files' => array_values($files)]);
+    }
+
+    /**
+     * Grant the page's context permissions, such as geolocation, for every origin or the given one.
+     * They're taken back when the page is released.
+     *
+     * @param  list<string>  $permissions
+     */
+    public function grantPermissions(array $permissions, ?string $origin = null): static
+    {
+        return $this->tap('grantPermissions', array_filter(['permissions' => array_values($permissions), 'origin' => $origin]));
     }
 
     /**
@@ -69,7 +131,7 @@ class Page
      */
     public function dialog(): ?array
     {
-        return $this->driver->send('dialog', ['page' => $this->id]);
+        return $this->send('dialog');
     }
 
     /**
@@ -85,7 +147,7 @@ class Page
      */
     public function cdp(string $method, array $params = []): mixed
     {
-        return $this->driver->send('cdp', ['page' => $this->id, 'method' => $method, 'params' => (object) $params]);
+        return $this->send('cdp', ['method' => $method, 'params' => (object) $params]);
     }
 
     /**
@@ -166,8 +228,7 @@ class Page
      */
     public function run(string $function, array $arguments = [], bool $readOnly = true): mixed
     {
-        return $this->driver->send('run', [
-            'page' => $this->id,
+        return $this->send('run', [
             'function' => $function,
             'args' => [...$arguments, $this->timeout],
             'readOnly' => $readOnly,
@@ -179,7 +240,7 @@ class Page
      */
     public function evaluate(string $expression): mixed
     {
-        return $this->driver->send('evaluate', ['page' => $this->id, 'expression' => $expression]);
+        return $this->send('evaluate', ['expression' => $expression]);
     }
 
     /**
@@ -187,7 +248,7 @@ class Page
      */
     public function url(): string
     {
-        return $this->driver->send('url', ['page' => $this->id]);
+        return $this->send('url');
     }
 
     /**
@@ -195,7 +256,7 @@ class Page
      */
     public function cookies(): array
     {
-        return $this->driver->send('cookies', ['page' => $this->id]);
+        return $this->send('cookies');
     }
 
     /**
@@ -203,7 +264,7 @@ class Page
      */
     public function screenshot(string $path): string
     {
-        return $this->driver->send('screenshot', ['page' => $this->id, 'path' => $path]);
+        return $this->send('screenshot', ['path' => $path]);
     }
 
     /**
@@ -211,7 +272,7 @@ class Page
      */
     public function release(): void
     {
-        $this->driver->send('release', ['page' => $this->id]);
+        $this->send('release');
     }
 
     /**
@@ -219,8 +280,18 @@ class Page
      */
     protected function tap(string $command, array $payload = []): static
     {
-        $this->driver->send($command, ['page' => $this->id] + $payload);
+        $this->send($command, $payload);
 
         return $this;
+    }
+
+    /**
+     * Send a command for this page, in its frame, and return the value.
+     */
+    protected function send(string $command, array $payload = []): mixed
+    {
+        $target = $this->frame === null ? ['page' => $this->id] : ['page' => $this->id, 'frame' => $this->frame];
+
+        return $this->driver->send($command, $target + $payload);
     }
 }
