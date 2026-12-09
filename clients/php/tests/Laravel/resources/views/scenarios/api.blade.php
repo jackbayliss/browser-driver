@@ -105,8 +105,10 @@
         const mouse = document.getElementById('mouse-target');
         const log = (text) => document.getElementById('mouse-log').textContent = text;
         mouse.addEventListener('mouseover', () => log('over'));
-        mouse.addEventListener('mousedown', () => log('down'));
-        mouse.addEventListener('mouseup', () => log('up'));
+        // Left button only: the right button's contextmenu comes before its mouseup on Linux and
+        // macOS but after it on Windows, so logging every button would make the order matter.
+        mouse.addEventListener('mousedown', (event) => event.button === 0 && log('down'));
+        mouse.addEventListener('mouseup', (event) => event.button === 0 && log('up'));
         mouse.addEventListener('click', (event) => event.ctrlKey || event.metaKey ? log('ctrl-click') : null);
         mouse.addEventListener('dblclick', () => log('double'));
         mouse.addEventListener('contextmenu', (event) => { event.preventDefault(); log('right'); });

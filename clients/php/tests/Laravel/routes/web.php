@@ -17,3 +17,5 @@ Route::view('/s7', 'scenarios.s7');
 Route::view('/s8', 'scenarios.s8');
 Route::view('/s9', 'scenarios.s9');
 Route::view('/api', 'scenarios.api');
+Route::view('/coverage', 'scenarios.coverage')->name('coverage');
+Route::view('/coverage/{tab}', 'scenarios.coverage')->name('coverage.tab');
