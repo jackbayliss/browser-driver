@@ -144,7 +144,7 @@ it('collects console messages and uncaught errors, as WebDriver does', function 
 
 it('saves screenshots', function () {
     $path = sys_get_temp_dir().DIRECTORY_SEPARATOR.'browser-driver-tests'.DIRECTORY_SEPARATOR.'shot.png';
-    @unlink($path);
+    is_file($path) && unlink($path);
 
     page()->goto(fixtureUrl('basics.html'))->screenshot($path);
 

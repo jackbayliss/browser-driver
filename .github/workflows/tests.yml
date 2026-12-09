@@ -203,7 +203,8 @@ jobs:
           version=$(php -r 'require "vendor/autoload.php"; echo "v".BrowserDriver\Driver::VERSION;')
           file=$(php -r 'require "vendor/autoload.php"; echo "driverd-".BrowserDriver\Installer::platform().(PHP_OS_FAMILY === "Windows" ? ".exe" : "");')
           mkdir -p "../release/$version"
-          cp "$BROWSER_DRIVER_BINARY" "../release/$version/$file"
+          # Moved, not copied: with no build in the checkout, the download is the only way to get it.
+          mv "$BROWSER_DRIVER_BINARY" "../release/$version/$file"
           php -r 'echo hash_file("sha256", $argv[1])."  ".$argv[2]."\n";' "../release/$version/$file" "$file" > "../release/$version/checksums.txt"
           php -S 127.0.0.1:8999 -t ../release > ../release.log 2>&1 &
           echo "BROWSER_DRIVER_DOWNLOAD_URL=http://127.0.0.1:8999" >> "$GITHUB_ENV"

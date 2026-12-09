@@ -14,6 +14,7 @@ These rules come from mistakes already made here. Follow them exactly. If one ge
 ## Parity is measured, not claimed
 
 - CI runs pestphp/pest-plugin-browser's own suite (newest 4.x and 5.x) on the driver. Its `--filter` excludes three tests that exercise Playwright itself: the trace archive, the websocket property and a second `initialize`. **Never add an exclusion, skip or `markTestIncomplete` to make CI green.** Fix the driver, or ask.
+- Dusk parity is `tests/Laravel`: a Dusk suite, copied into a fresh Laravel app, that reaches every public Dusk method. CI runs it on the driver **and** on Dusk's own ChromeDriver (`BROWSER_DRIVER=webdriver`). A test that fails on ChromeDriver is a wrong test, so fix the test. A test that passes there but fails on the driver is a driver bug. A new Dusk method, or a fix to one, gets a test in that suite.
 - CI also builds brand-new Laravel apps with Dusk and with Pest on Linux, macOS and Windows. A change that needs a user to do more than those jobs do breaks the promise.
 - To work on parity locally: clone the plugin, run `.github/scripts/use-driver-in-pest-plugin.php` on it, run `vendor/bin/pest tests/Browser`, and compare with Playwright when unsure what upstream does.
 
@@ -31,7 +32,7 @@ Pages are reused between tests, so anything a test can change on a page has to b
 ## Ordering and races
 
 - Replies and events arrive on one websocket, in order. Anything that must be seen before a later reply (page reports through `__driverReport`) is recorded in the connection's read loop (`connection.rs`), **not** in a listener task, which can fall behind.
-- A flaky test is a real bug. Run it in a loop (`for i in $(seq 1 12)`) until it passes every time.
+- A flaky test is a real bug. Run it in a loop (`for i in $(seq 1 12)`) until it passes every time. If it only flakes in CI, the Flaky hunt workflow repeats any test many times on any OS: `gh workflow run flaky-hunt.yml -f filter="..." -f os=ubuntu-latest`.
 
 ## Code
 

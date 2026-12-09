@@ -1,0 +1,63 @@
+name: Flaky hunt
+
+# Repeats one of the PHP client's tests many times on one OS, to catch a race that only shows up
+# now and then in CI:
+#
+#     gh workflow run flaky-hunt.yml -f filter="counts, sees|clicks with other buttons" -f os=ubuntu-latest
+#
+# Include the test before it in the filter when the flake might need a recycled page.
+
+on:
+  workflow_dispatch:
+    inputs:
+      filter:
+        description: The tests to repeat, as Pest's --filter takes it.
+        required: true
+      repeat:
+        description: How many times to run them.
+        default: '100'
+      os:
+        description: Where to run them.
+        default: ubuntu-latest
+        type: choice
+        options: [ubuntu-latest, windows-latest, macos-latest]
+      php:
+        description: The PHP version.
+        default: '8.5'
+
+permissions:
+  contents: read
+
+jobs:
+  hunt:
+    name: ${{ inputs.filter }} × ${{ inputs.repeat }} (${{ inputs.os }}, PHP ${{ inputs.php }})
+    runs-on: ${{ inputs.os }}
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - run: cargo build --release --locked
+
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: ${{ inputs.php }}
+          extensions: gd
+          coverage: none
+
+      - run: composer update --prefer-dist --no-interaction --no-progress
+
+      - name: Repeat
+        env:
+          FILTER: ${{ inputs.filter }}
+          REPEAT: ${{ inputs.repeat }}
+        shell: bash
+        run: |
+          for run in $(seq 1 "$REPEAT"); do
+            vendor/bin/pest --filter="$FILTER" --colors=never > run.log 2>&1 || { echo "Failed on run $run of $REPEAT:"; cat run.log; exit 1; }
+          done
+
+          echo "Passed all $REPEAT runs."
