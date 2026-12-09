@@ -52,7 +52,9 @@ Pages are reused between tests, so anything a test can change on a page has to b
 - Every behaviour fix comes with a test in `clients/php/tests` (fixtures in `tests/Fixtures`, served by `php -S` on two origins for cross-origin cases).
 - Run before pushing: `cargo test`, `cargo clippy --all-targets -- -D warnings`, `cargo build --release`, then `cd clients/php && vendor/bin/pest`.
 
-## Git
+## Pull requests
 
-- No AI attribution: no `Co-Authored-By` trailers or "Generated with" lines. Commits are authored by the person you're working for.
-- Contributors open pull requests, and CI must be green. Keep commit messages short, saying what changed and why.
+- One change per PR, with a description of what changed, why, and how it was checked. For a parity fix, name the upstream test or Dusk/Pest method it fixes. For speed, give before and after numbers.
+- Every job in the Tests workflow must be green: Rust on three operating systems, the PHP client, Pest's own suite on 4.x and 5.x, and the fresh Laravel apps. Don't re-run a failing job until it passes: a flaky job is a bug, so find it.
+- A PR that adds a user-facing setting, behaviour or limitation updates README.md in the same PR.
+- A PR that changes the wire protocol bumps the version.
