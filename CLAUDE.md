@@ -45,7 +45,7 @@ Pages are reused between tests, so anything a test can change on a page has to b
 ## Versions and releases
 
 - There is one version. It's `[workspace.package] version` in `Cargo.toml`, and `Driver::VERSION` in `src/Driver.php` must match it (a test checks). The client refuses a daemon of another version.
-- To release: bump both, commit, then tag `vX.Y.Z`. The release workflow checks the tag, builds driverd for every platform and attaches the binaries plus `checksums.txt`. The client downloads the binary for its own version. The workflow also moves the major tag (`v0`, `v1`...) that `uses: jackbayliss/browser-driver@v0` follows, so never tag a release that isn't ready for every action user.
+- To release: bump both, commit, then push the tag `vX.Y.Z`. **Never draft or publish the release in GitHub's UI**: releases are immutable, so one published before the binaries are attached can never get them (v0.1.0 was lost that way). The release workflow checks the tag, builds driverd for every platform, attaches the binaries plus `checksums.txt` to a draft and only then publishes it. To list the release on the Marketplace, edit it afterwards and tick the box. The client downloads the binary for its own version. The workflow also moves the major tag (`v0`, `v1`...) that `uses: jackbayliss/browser-driver@v0` follows, so never tag a release that isn't ready for every action user.
 - Wire protocol changes need a version bump, because old clients and new daemons must not meet silently.
 
 ## Tests

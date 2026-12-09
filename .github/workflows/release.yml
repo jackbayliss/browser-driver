@@ -101,9 +101,17 @@ jobs:
           cd dist
           sha256sum driverd-* > checksums.txt
           cat checksums.txt
-          gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1 \
-            || gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --generate-notes
-          gh release upload "$GITHUB_REF_NAME" driverd-* checksums.txt --repo "$GITHUB_REPOSITORY" --clobber
+
+          # Releases are immutable once published, so a release must be a draft until the binaries are
+          # attached. One published by hand, before this workflow ran, can never get them.
+          if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            echo "::error::$GITHUB_REF_NAME was already released, without its binaries. Releases are made by pushing the tag, never in GitHub's UI. Bump the version and tag again."
+            exit 1
+          fi
+
+          gh release create "$GITHUB_REF_NAME" driverd-* checksums.txt --repo "$GITHUB_REPOSITORY" \
+            --draft --verify-tag --title "$GITHUB_REF_NAME" --generate-notes
+          gh release edit "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft=false --latest
 
       # `uses: jackbayliss/browser-driver@v0` follows the newest release of its major version.
       - name: Move the major version tag

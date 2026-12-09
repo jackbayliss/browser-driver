@@ -38,7 +38,7 @@ class Driver
     /**
      * The driver's version. The daemon must be the same one, and releases are tagged with it.
      */
-    public const VERSION = '0.1.0';
+    public const VERSION = '0.1.1';
 
     /**
      * The id of the last request sent.

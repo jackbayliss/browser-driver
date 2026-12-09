@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.1.1
+
+The first working release: v0.1.0 was published without its binaries, so it can't install. Use v0.1.1 or later.
+
+- `pest --parallel` works on the driver
+- Dusk's `attribute()` and `assertIndeterminate()` read attributes as ChromeDriver does
+- Dusk's browser console log is stored on failure, as with ChromeDriver
+
 ## v0.1.0
 
 The first release.
