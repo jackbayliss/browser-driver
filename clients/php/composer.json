@@ -1,6 +1,6 @@
 {
     "name": "jackbayliss/browser-driver",
-    "description": "Run Laravel Dusk and Pest browser tests twice as fast: a drop-in replacement for ChromeDriver and Playwright, driving Chrome directly over CDP.",
+    "description": "Run Laravel Dusk and Pest browser tests up to twice as fast: a drop-in replacement for ChromeDriver and Playwright, driving Chrome directly over CDP.",
     "keywords": ["laravel", "dusk", "pest", "browser testing", "e2e", "end-to-end", "chrome", "chromedriver", "webdriver", "playwright", "cdp", "headless", "testing"],
     "type": "library",
     "license": "proprietary",
