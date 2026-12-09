@@ -10,6 +10,70 @@
 
     const SCOPE = ' >>> ';
 
+    // How long navigating away waits for the page's own requests, such as a fire-and-forget save.
+    const SETTLE_MS = 2000;
+
+    let pendingRequests = 0;
+    const requestDone = () => pendingRequests--;
+
+    const nativeFetch = globalThis.fetch;
+
+    if (nativeFetch) {
+        globalThis.fetch = function (...args) {
+            pendingRequests++;
+
+            return nativeFetch.apply(this, args).finally(requestDone);
+        };
+    }
+
+    const nativeSend = XMLHttpRequest.prototype.send;
+
+    XMLHttpRequest.prototype.send = function (...args) {
+        pendingRequests++;
+        this.addEventListener('loadend', requestDone, { once: true });
+
+        return nativeSend.apply(this, args);
+    };
+
+    // Timers a page sets to finish a change it's making, like Bootstrap's fallback for a transition
+    // of 0s. Checks let them run first, so they never act on a change that's only half done.
+    const SHORT_TIMER_MS = 20;
+    const TIMERS_RUN_MS = 50;
+
+    const nativeSetTimeout = globalThis.setTimeout;
+    const nativeClearTimeout = globalThis.clearTimeout;
+    const shortTimers = new Set();
+
+    globalThis.setTimeout = function (callback, delay, ...args) {
+        if (typeof callback !== 'function' || (Number(delay) || 0) > SHORT_TIMER_MS) {
+            return nativeSetTimeout.call(this, callback, delay, ...args);
+        }
+
+        const id = nativeSetTimeout.call(this, (...callbackArgs) => {
+            shortTimers.delete(id);
+            callback(...callbackArgs);
+        }, delay, ...args);
+
+        shortTimers.add(id);
+
+        return id;
+    };
+
+    globalThis.clearTimeout = function (id) {
+        shortTimers.delete(id);
+
+        return nativeClearTimeout.call(this, id);
+    };
+
+    // Resolves once the short timers pending now, and any they set, have run, or after a while
+    // for a page that keeps setting them.
+    const timersRun = () => new Promise((resolve) => {
+        const giveUpAt = performance.now() + TIMERS_RUN_MS;
+        const poll = () => shortTimers.size === 0 || performance.now() >= giveUpAt ? resolve() : nativeSetTimeout(poll, 1);
+
+        poll();
+    });
+
     // Elements handed out to clients by number, for WebDriver-style element references. A handle
     // goes stale when its element leaves the document, and every handle goes with a navigation.
     const handles = new Map();
@@ -117,7 +181,11 @@
     // Resolve with check()'s first truthy value. Re-checks on every DOM mutation and animation end,
     // with a one-frame fallback tick for changes neither reports (layout, scroll). A timeout of
     // zero checks once and fails straight away.
-    const until = (check, timeout, describe) => new Promise((resolve, reject) => {
+    const until = (check, timeout, describe) => shortTimers.size > 0
+        ? timersRun().then(() => untilNow(check, timeout, describe))
+        : untilNow(check, timeout, describe);
+
+    const untilNow = (check, timeout, describe) => new Promise((resolve, reject) => {
         try {
             const value = check();
 
@@ -142,18 +210,36 @@
             settled = true;
             observer.disconnect();
             clearInterval(tick);
-            clearTimeout(timer);
+            nativeClearTimeout(timer);
             ANIMATION_EVENTS.forEach((name) => document.removeEventListener(name, recheck, true));
             callback(value);
         };
 
-        const recheck = () => {
-            try {
-                const value = check();
+        let confirming = false;
 
-                if (value) {
-                    finish(resolve, value);
+        // A change that made the condition true may not be finished yet, so resolve only if it
+        // still holds once the short timers the change set off have run.
+        const recheck = () => {
+            if (confirming) {
+                return;
+            }
+
+            try {
+                if (!check()) {
+                    return;
                 }
+
+                confirming = true;
+
+                timersRun().then(() => {
+                    confirming = false;
+
+                    const value = check();
+
+                    if (value) {
+                        finish(resolve, value);
+                    }
+                }).catch((error) => finish(reject, error));
             } catch (error) {
                 finish(reject, error);
             }
@@ -161,7 +247,7 @@
 
         const observer = new MutationObserver(recheck);
         const tick = setInterval(recheck, FALLBACK_TICK_MS);
-        const timer = setTimeout(() => finish(reject, new Error(`Timed out after ${timeout}ms: ${describe()}`)), timeout);
+        const timer = nativeSetTimeout(() => finish(reject, new Error(`Timed out after ${timeout}ms: ${describe()}`)), timeout);
 
         observer.observe(document, { subtree: true, childList: true, attributes: true, characterData: true });
         ANIMATION_EVENTS.forEach((name) => document.addEventListener(name, recheck, true));
@@ -169,16 +255,21 @@
 
     // Rendered text, as a user (and WebDriver) sees it: hidden elements and script contents left out.
     // Line breaks are kept and spaces within a line collapsed, as WebDriver's getText() reads it.
-    const textOf = (el) => (el.innerText ?? el.textContent ?? '')
-        .replace(/[^\S\n]+/g, ' ')
-        .replace(/ ?\n ?/g, '\n')
-        .trim();
+    // innerText already collapses spaces as CSS lays them out, so preformatted text keeps its own.
+    const textOf = (el) => el.innerText !== undefined
+        ? el.innerText.replace(/\u00a0/g, ' ').replace(/ +\n/g, '\n').trim()
+        : (el.textContent ?? '').replace(/[^\S\n]+/g, ' ').replace(/ ?\n ?/g, '\n').trim();
 
     const contains = (text, part, ignoreCase) => ignoreCase ? text.toLowerCase().includes(part.toLowerCase()) : text.includes(part);
 
     const found = (selector, timeout) => until(() => $(selector), timeout, () => `${selector} was not found`);
 
     const isVisible = (el) => {
+        // An option in a closed select has no box of its own, so WebDriver judges it by its select.
+        if (el instanceof HTMLOptionElement || el instanceof HTMLOptGroupElement) {
+            el = el.closest('select');
+        }
+
         if (!el || !el.isConnected) {
             return false;
         }
@@ -195,9 +286,22 @@
             return false;
         }
 
+        const rect = el.getBoundingClientRect();
+
         for (let node = el; node instanceof Element; node = node.parentElement) {
-            if (getComputedStyle(node).opacity === '0') {
+            const style = getComputedStyle(node);
+
+            if (style.opacity === '0') {
                 return false;
+            }
+
+            // Clipped wholly out of an ancestor that hides its overflow, as a collapsed panel does.
+            if (node !== el && ['hidden', 'clip'].some((value) => style.overflowX === value || style.overflowY === value)) {
+                const box = node.getBoundingClientRect();
+
+                if (rect.right <= box.left || rect.left >= box.right || rect.bottom <= box.top || rect.top >= box.bottom) {
+                    return false;
+                }
             }
         }
 
@@ -290,6 +394,24 @@
 
     const api = {
         async point(selector, timeout) {
+            // An option is chosen, not clicked: its box is empty while the list is closed, so
+            // ChromeDriver selects it and fires the select's events, and so does this.
+            const option = $(selector);
+
+            if (option instanceof HTMLOptionElement) {
+                const select = await until(() => {
+                    const select = option.closest('select');
+
+                    return isVisible(select) && !select.disabled && !option.disabled ? select : null;
+                }, timeout, () => `${selector} is not selectable`);
+
+                option.selected = select.multiple ? !option.selected : true;
+                select.dispatchEvent(new Event('input', { bubbles: true }));
+                select.dispatchEvent(new Event('change', { bubbles: true }));
+
+                return { chosen: true };
+            }
+
             const { x, y } = await until(() => clickablePoint($(selector)), timeout, () => `${selector} is not clickable`);
 
             return { x, y };
@@ -500,6 +622,17 @@
 
         async gone(selector, timeout) {
             await until(() => !isDisplayed($(selector)), timeout, () => `${selector} is still visible`);
+
+            return true;
+        },
+
+        // Lets the page's requests finish before navigating away, giving up quietly after a while.
+        async settled(timeout) {
+            try {
+                await until(() => pendingRequests <= 0, Math.min(timeout, SETTLE_MS), () => 'requests are still in flight');
+            } catch {
+                // Navigate anyway: a long poll never settles.
+            }
 
             return true;
         },

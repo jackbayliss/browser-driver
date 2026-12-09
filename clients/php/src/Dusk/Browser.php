@@ -87,7 +87,7 @@ class Browser extends DuskBrowser
             $url = rtrim(static::$baseUrl, '/').'/'.ltrim($url, '/');
         }
 
-        $this->driverPage->goto($url);
+        $this->leaveFor($url);
 
         if (isset($page)) {
             $this->on($page);
@@ -98,7 +98,7 @@ class Browser extends DuskBrowser
 
     public function refresh()
     {
-        $this->driverPage->goto($this->driverPage->url());
+        $this->leaveFor($this->driverPage->url());
 
         return $this;
     }
@@ -523,6 +523,9 @@ class Browser extends DuskBrowser
             $this->mouseEvent('mouseMoved', $fromX + ($x - $fromX) * $step / $steps, $fromY + ($y - $fromY) * $step / $steps, buttons: 1);
         }
 
+        // Sortable's fallback mode checks drag-over on a 50ms interval, so hold before releasing.
+        $this->driverPage->evaluate('new Promise((resolve) => setTimeout(resolve, 120))');
+
         return $this;
     }
 
@@ -606,9 +609,14 @@ class Browser extends DuskBrowser
      */
     protected function checkable(string $field, ?string $value, string $type): string
     {
-        return $value === null
-            ? $this->field($field)
-            : $this->format(sprintf('input[type=%s][name="%s"][value="%s"]', $type, addslashes($field), addslashes($value)));
+        if ($value === null) {
+            return $this->field($field);
+        }
+
+        $byName = $this->format(sprintf('input[type=%s][name="%s"][value="%s"]', $type, addslashes($field), addslashes($value)));
+
+        // Dusk falls back to the field as a selector when nothing matches by name.
+        return $this->driverPage->evaluate('!!document.querySelector('.json_encode($byName).')') ? $byName : $this->format($field);
     }
 
     /**
@@ -646,6 +654,19 @@ class Browser extends DuskBrowser
         }
 
         return $this;
+    }
+
+    /**
+     * Navigate, first letting the current page's requests finish, as a save sent just before
+     * would otherwise be cut off. WebDriver's slower round trips usually hide that race.
+     */
+    protected function leaveFor(string $url): void
+    {
+        if (Str::startsWith($this->driverPage->url(), ['http://', 'https://'])) {
+            $this->driverPage->run('settled');
+        }
+
+        $this->driverPage->goto($url);
     }
 
     /**

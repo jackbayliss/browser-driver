@@ -29,6 +29,10 @@ struct LoadState {
     loading: bool,
     /// Same-document navigations: history.pushState, fragments, and history moves between them.
     within_document: u64,
+    /// Whether the navigation in progress has committed a new document yet.
+    committed: bool,
+    /// Navigations that stopped without a new document, such as a download or a 204.
+    abandoned: u64,
 }
 
 /// One step of a batch. A batch runs entirely inside the page in a single round trip.
@@ -178,6 +182,12 @@ impl Page {
     /// If the click submits a form or follows a link, waits for the new page to load.
     pub async fn click(&self, selector: &str) -> Result<()> {
         let point = self.run("point", json!([selector, self.timeout_ms]), true).await?;
+
+        // An option was chosen in the page rather than clicked.
+        if point["chosen"].as_bool() == Some(true) {
+            return Ok(());
+        }
+
         let (x, y) = (&point["x"], &point["y"]);
 
         let moved = json!({ "type": "mouseMoved", "x": x, "y": y });
@@ -185,7 +195,7 @@ impl Page {
         let released = json!({ "type": "mouseReleased", "x": x, "y": y, "button": "left", "clickCount": 1 });
 
         let mut events = self.connection.events();
-        let before = self.load.borrow().loads;
+        let before = *self.load.borrow();
 
         let input = async {
             tokio::try_join!(
@@ -209,7 +219,7 @@ impl Page {
         self.run("focusEnd", json!([selector, self.timeout_ms]), true).await?;
 
         let mut events = self.connection.events();
-        let before = self.load.borrow().loads;
+        let before = *self.load.borrow();
 
         let replies: Vec<_> = keys::events(sequence).into_iter().map(|event| self.send("Input.dispatchKeyEvent", event)).collect();
 
@@ -224,7 +234,7 @@ impl Page {
     async fn follow_navigation(
         &self,
         events: &mut broadcast::Receiver<crate::connection::Event>,
-        before: u64,
+        before: LoadState,
         action: impl FnOnce() -> String,
     ) -> Result<()> {
         // A form submits one task after the input that triggered it. A round trip through the
@@ -236,7 +246,9 @@ impl Page {
         if self.requested_navigation(events) {
             let mut load = self.load.clone();
 
-            timeout(self.timeout(), load.wait_for(|state| state.loads > before && !state.loading))
+            let done = |state: &LoadState| (state.loads > before.loads && !state.loading) || state.abandoned > before.abandoned;
+
+            timeout(self.timeout(), load.wait_for(done))
                 .await
                 .with_context(|| format!("timed out waiting for the page to load after {}", action()))??;
         }
@@ -529,11 +541,19 @@ async fn track_loads(
         }
 
         match event.method.as_str() {
-            "Page.frameStartedLoading" if event.params["frameId"] == main_frame_id.as_str() => {
-                state.send_modify(|state| state.loading = true);
-            }
+            "Page.frameStartedLoading" if event.params["frameId"] == main_frame_id.as_str() => state.send_modify(|state| {
+                state.loading = true;
+                state.committed = false;
+            }),
+            "Page.frameStoppedLoading" if event.params["frameId"] == main_frame_id.as_str() => state.send_modify(|state| {
+                if state.loading && !state.committed {
+                    state.loading = false;
+                    state.abandoned += 1;
+                }
+            }),
             "Page.frameNavigated" => {
                 if event.params.pointer("/frame/id").and_then(Value::as_str) == Some(main_frame_id.as_str()) {
+                    state.send_modify(|state| state.committed = true);
                     *url.lock().unwrap() = event.params.pointer("/frame/url").and_then(Value::as_str).unwrap_or_default().to_owned();
                 }
 

@@ -184,6 +184,14 @@ impl Keyboard {
             return self.release();
         }
 
+        // ChromeDriver types control characters as the keys that make them.
+        let c = match c {
+            '\n' | '\r' => '\u{E007}',
+            '\t' => '\u{E004}',
+            '\u{8}' => '\u{E003}',
+            _ => c,
+        };
+
         match special(c) {
             Some(key) if key.modifier != 0 => self.toggle(key),
             Some(key) => self.press(key.key, key.code, key.key_code, key.text, None),
@@ -288,6 +296,13 @@ mod tests {
         let events = summary(&[Keys::Text("ab".into()), Keys::Text("{enter}".into())]);
 
         assert_eq!(events, ["keyDown a 0", "keyUp a 0", "keyDown b 0", "keyUp b 0", "keyDown Enter 0", "keyUp Enter 0"]);
+    }
+
+    #[test]
+    fn types_control_characters_as_their_keys() {
+        let events = summary(&[Keys::Text("a\nb\t".into())]);
+
+        assert_eq!(events, ["keyDown a 0", "keyUp a 0", "keyDown Enter 0", "keyUp Enter 0", "keyDown b 0", "keyUp b 0", "rawKeyDown Tab 0", "keyUp Tab 0"]);
     }
 
     #[test]
