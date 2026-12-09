@@ -157,7 +157,9 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest, macos-latest]
-        stack: [dusk, pest]
+        # dusk: Dusk with PHPUnit, as dusk:install sets it up. dusk-pest: Dusk with Pest, running the
+        # Dusk suite in clients/php/tests/Laravel. pest: Pest's browser plugin.
+        stack: [dusk, dusk-pest, pest]
 
     defaults:
       run:
@@ -191,8 +193,16 @@ jobs:
           composer config repositories.browser-driver path ../browser-driver/clients/php
           composer require --dev jackbayliss/browser-driver:@dev --no-interaction --no-progress
 
-      - name: Add a Dusk test
-        if: matrix.stack == 'dusk'
+      - name: Use Pest
+        if: matrix.stack == 'dusk-pest'
+        working-directory: app
+        run: |
+          composer remove --dev phpunit/phpunit --no-interaction --no-progress
+          composer require --dev pestphp/pest --with-all-dependencies --no-interaction --no-progress
+          vendor/bin/pest --init --no-interaction
+
+      - name: Install Dusk, with the trait in DuskTestCase
+        if: startsWith(matrix.stack, 'dusk')
         working-directory: app
         run: |
           composer require --dev laravel/dusk --no-interaction --no-progress
@@ -204,6 +214,10 @@ jobs:
             $count === 1 || exit("Could not add the trait to DuskTestCase\n");
             file_put_contents($file, $source);
           '
+
+      - name: Add the Dusk suite
+        if: matrix.stack == 'dusk-pest'
+        run: cp -R browser-driver/clients/php/tests/Laravel/. app/
 
       - name: Add a Pest browser test
         if: matrix.stack == 'pest'
@@ -228,7 +242,7 @@ jobs:
           PHP
 
       - name: Run the Dusk tests on the driver
-        if: matrix.stack == 'dusk'
+        if: startsWith(matrix.stack, 'dusk')
         working-directory: app
         env:
           APP_URL: http://127.0.0.1:8000

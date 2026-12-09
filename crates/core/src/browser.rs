@@ -15,6 +15,9 @@ use crate::connection::Connection;
 
 /// Flags that switch off Chrome work a test never needs.
 const QUIET_FLAGS: &[&str] = &[
+    // As Playwright does. The sandbox can't start as root, nor on Ubuntu 23.10+ for any Chrome
+    // outside /opt/google/chrome (Chrome for Testing, setup-chrome), and tests load their own app.
+    "--no-sandbox",
     "--no-first-run",
     "--no-default-browser-check",
     "--disable-extensions",
@@ -97,30 +100,14 @@ fn default_chrome() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from(if cfg!(windows) { "chrome.exe" } else { "google-chrome" }))
 }
 
-/// Whether this process runs as root, which on Linux owns /proc/self.
-fn running_as_root() -> bool {
-    #[cfg(target_os = "linux")]
-    {
-        use std::os::unix::fs::MetadataExt;
-
-        std::fs::metadata("/proc/self").is_ok_and(|metadata| metadata.uid() == 0)
-    }
-
-    #[cfg(not(target_os = "linux"))]
-    false
-}
-
 /// Chrome's flags: ours, then the caller's. Chrome reads only the last --disable-features, so
 /// every one given is merged into a single flag, keeping ours alongside the caller's.
 fn chrome_arguments(options: &LaunchOptions) -> Vec<String> {
-    // Chrome won't run as root with its sandbox on, and CI containers often run as root.
-    let sandbox: &[&str] = if running_as_root() { &["--no-sandbox"] } else { &[] };
-
     let headless: &[&str] = if options.headless { &["--headless=new", "--disable-gpu", "--hide-scrollbars"] } else { &[] };
     let mut disabled = Vec::new();
     let mut arguments = Vec::new();
 
-    for argument in QUIET_FLAGS.iter().chain(sandbox).chain(headless).map(|flag| flag.to_string()).chain(options.args.iter().cloned()) {
+    for argument in QUIET_FLAGS.iter().chain(headless).map(|flag| flag.to_string()).chain(options.args.iter().cloned()) {
         match argument.strip_prefix("--disable-features=") {
             Some(features) => disabled.extend(features.split(',').filter(|f| !f.is_empty()).map(str::to_owned)),
             None => arguments.push(argument),
@@ -188,13 +175,18 @@ impl Browser {
         let mut lines = BufReader::new(child.stderr.take().expect("stderr is piped")).lines();
 
         let ws_url = timeout(Duration::from_secs(30), async {
+            let mut said = Vec::new();
+
             while let Some(line) = lines.next_line().await? {
                 if let Some(url) = line.strip_prefix("DevTools listening on ") {
                     return Ok(url.trim().to_owned());
                 }
+
+                said.push(line);
             }
 
-            bail!("Chrome exited before DevTools was ready")
+            // Chrome's own last words say why, such as a missing library.
+            bail!("Chrome exited before DevTools was ready:\n{}", said[said.len().saturating_sub(10)..].join("\n"))
         })
         .await
         .context("timed out waiting for Chrome to start")??;

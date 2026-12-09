@@ -1,0 +1,19 @@
+<?php
+
+use App\Http\Controllers\ScenarioController;
+use Illuminate\Support\Facades\Route;
+
+Route::get('/', function () {
+    return view('welcome');
+});
+
+Route::view('/s1', 'scenarios.s1');
+Route::view('/s3', 'scenarios.s3');
+Route::get('/s3/search', [ScenarioController::class, 'search']);
+Route::view('/s4', 'scenarios.s4');
+Route::view('/s6', 'scenarios.s6');
+Route::post('/s6', [ScenarioController::class, 'submit']);
+Route::view('/s7', 'scenarios.s7');
+Route::view('/s8', 'scenarios.s8');
+Route::view('/s9', 'scenarios.s9');
+Route::view('/api', 'scenarios.api');
