@@ -326,9 +326,14 @@
         return animation.playState === 'running' && target && (target === el || target.contains(el));
     });
 
-    // The point to click, once the element is visible, enabled, still, and not covered by anything else.
+    // A CSS transition running anywhere on the page. Widgets like Bootstrap's collapse ignore input
+    // until their transition ends, even when the element clicked isn't the one moving.
+    const isTransitioning = () => document.getAnimations().some((animation) => animation instanceof CSSTransition && animation.playState === 'running');
+
+    // The point to click, once the element is visible, enabled, still, and not covered by anything
+    // else, and the page has no transition in progress.
     const clickablePoint = (el) => {
-        if (!isVisible(el) || el.disabled || getComputedStyle(el).pointerEvents === 'none' || isAnimating(el)) {
+        if (!isVisible(el) || el.disabled || getComputedStyle(el).pointerEvents === 'none' || isAnimating(el) || isTransitioning()) {
             return null;
         }
 
