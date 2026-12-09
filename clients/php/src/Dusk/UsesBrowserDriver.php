@@ -16,6 +16,16 @@ use BrowserDriver\Page;
  */
 trait UsesBrowserDriver
 {
+    /**
+     * The driver launches Chrome itself, so there is no ChromeDriver to start.
+     */
+    public static function startChromeDriver(array $arguments = [])
+    {
+        if (static::usingWebDriver()) {
+            parent::startChromeDriver($arguments);
+        }
+    }
+
     protected function createWebDriver()
     {
         if (static::usingWebDriver()) {

@@ -17,7 +17,10 @@ async fn main() -> Result<()> {
     page.evaluate("localStorage.setItem('left-behind', 'yes'); sessionStorage.setItem('left-behind', 'yes')").await?;
 
     let session = |cookies: Vec<serde_json::Value>| {
-        cookies.into_iter().find(|cookie| cookie["name"].as_str().is_some_and(|name| name.ends_with("session"))).map(|cookie| cookie["value"].clone())
+        cookies
+            .into_iter()
+            .find(|cookie| cookie["name"].as_str().is_some_and(|name| name.ends_with("session")))
+            .map(|cookie| cookie["value"].clone())
     };
 
     let first_session = session(page.cookies().await?);

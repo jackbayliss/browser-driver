@@ -136,14 +136,10 @@ impl Page {
         let context = connection.call(None, "Target.createBrowserContext", json!({ "disposeOnDetach": true })).await?;
         let context_id = context["browserContextId"].as_str().context("no browserContextId")?.to_owned();
 
-        let target = connection
-            .call(None, "Target.createTarget", json!({ "url": "about:blank", "browserContextId": context_id }))
-            .await?;
+        let target = connection.call(None, "Target.createTarget", json!({ "url": "about:blank", "browserContextId": context_id })).await?;
         let target_id = target["targetId"].as_str().context("no targetId")?.to_owned();
 
-        let attached = connection
-            .call(None, "Target.attachToTarget", json!({ "targetId": target_id, "flatten": true }))
-            .await?;
+        let attached = connection.call(None, "Target.attachToTarget", json!({ "targetId": target_id, "flatten": true })).await?;
         let session_id: Arc<str> = attached["sessionId"].as_str().context("no sessionId")?.into();
 
         let (state, load) = watch::channel(LoadState::default());
@@ -243,7 +239,8 @@ impl Page {
             return Ok(());
         };
 
-        let mut input = vec![self.send("Input.dispatchMouseEvent", json!({ "type": "mouseMoved", "x": x, "y": y, "modifiers": options.modifiers }))];
+        let mut input =
+            vec![self.send("Input.dispatchMouseEvent", json!({ "type": "mouseMoved", "x": x, "y": y, "modifiers": options.modifiers }))];
 
         for count in 1..=options.click_count.max(1) {
             for kind in ["mousePressed", "mouseReleased"] {
@@ -425,8 +422,13 @@ impl Page {
         self.run_in(frame, "focus", json!([selector, self.timeout_ms]), true).await?;
 
         if text.is_empty() {
-            self.call("Input.dispatchKeyEvent", json!({ "type": "keyDown", "key": "Delete", "code": "Delete", "windowsVirtualKeyCode": 46 })).await?;
-            self.call("Input.dispatchKeyEvent", json!({ "type": "keyUp", "key": "Delete", "code": "Delete", "windowsVirtualKeyCode": 46 })).await?;
+            self.call(
+                "Input.dispatchKeyEvent",
+                json!({ "type": "keyDown", "key": "Delete", "code": "Delete", "windowsVirtualKeyCode": 46 }),
+            )
+            .await?;
+            self.call("Input.dispatchKeyEvent", json!({ "type": "keyUp", "key": "Delete", "code": "Delete", "windowsVirtualKeyCode": 46 }))
+                .await?;
         } else {
             self.call("Input.insertText", json!({ "text": text })).await?;
         }
@@ -650,9 +652,9 @@ impl Page {
         self.reports.lock().unwrap().clear();
 
         let origins: Vec<String> = self.origins.lock().unwrap().drain().collect();
-        let clear_origins = futures_util::future::try_join_all(origins.iter().map(|origin| {
-            self.call("Storage.clearDataForOrigin", json!({ "origin": origin, "storageTypes": "all" }))
-        }));
+        let clear_origins = futures_util::future::try_join_all(
+            origins.iter().map(|origin| self.call("Storage.clearDataForOrigin", json!({ "origin": origin, "storageTypes": "all" }))),
+        );
 
         tokio::try_join!(self.call("Network.clearBrowserCookies", json!({})), clear_origins)?;
 
@@ -672,7 +674,11 @@ impl Page {
             self.call("Emulation.setUserAgentOverride", json!({ "userAgent": "" })),
             self.call("Emulation.setTouchEmulationEnabled", json!({ "enabled": false })),
             async {
-                self.call("Network.emulateNetworkConditions", json!({ "offline": false, "latency": 0, "downloadThroughput": -1, "uploadThroughput": -1 })).await?;
+                self.call(
+                    "Network.emulateNetworkConditions",
+                    json!({ "offline": false, "latency": 0, "downloadThroughput": -1, "uploadThroughput": -1 }),
+                )
+                .await?;
                 self.call("Network.disable", json!({})).await
             },
             self.connection.call(None, "Browser.resetPermissions", json!({ "browserContextId": self.context_id })),
@@ -683,10 +689,7 @@ impl Page {
 
     pub async fn close(self) -> Result<()> {
         self.listener.abort();
-        self.connection
-            .call(None, "Target.disposeBrowserContext", json!({ "browserContextId": self.context_id }))
-            .await
-            .map(drop)
+        self.connection.call(None, "Target.disposeBrowserContext", json!({ "browserContextId": self.context_id })).await.map(drop)
     }
 
     /// Calls a function of the in-page runtime with the given arguments. Read-only calls are
@@ -697,9 +700,8 @@ impl Page {
 
     /// Calls a function of the runtime in the given frame (the main frame when None).
     pub async fn run_in(&self, frame: Option<&str>, function: &str, args: Value, retry_on_navigation: bool) -> Result<Value> {
-        let expression = format!(
-            "(globalThis.__driver ?? (() => {{ throw new Error('driver runtime missing') }})()).{function}(...{args})"
-        );
+        let expression =
+            format!("(globalThis.__driver ?? (() => {{ throw new Error('driver runtime missing') }})()).{function}(...{args})");
 
         loop {
             match self.evaluate_in(frame, &expression).await {
@@ -713,9 +715,7 @@ impl Page {
     async fn settle(&self) -> Result<()> {
         let mut load = self.load.clone();
 
-        timeout(self.timeout(), load.wait_for(|state| !state.loading))
-            .await
-            .context("timed out waiting for the page to load")??;
+        timeout(self.timeout(), load.wait_for(|state| !state.loading)).await.context("timed out waiting for the page to load")??;
 
         Ok(())
     }
@@ -734,6 +734,7 @@ impl Page {
 }
 
 /// Follows main-frame navigations so commands know when a page has finished loading.
+#[allow(clippy::too_many_arguments)]
 async fn track_loads(
     mut events: broadcast::Receiver<crate::connection::Event>,
     session_id: Arc<str>,
@@ -773,10 +774,10 @@ async fn track_loads(
                     *url.lock().unwrap() = event.params.pointer("/frame/url").and_then(Value::as_str).unwrap_or_default().to_owned();
                 }
 
-                if let Some(origin) = event.params.pointer("/frame/securityOrigin").and_then(Value::as_str) {
-                    if origin.starts_with("http") {
-                        origins.lock().unwrap().insert(origin.to_owned());
-                    }
+                if let Some(origin) =
+                    event.params.pointer("/frame/securityOrigin").and_then(Value::as_str).filter(|origin| origin.starts_with("http"))
+                {
+                    origins.lock().unwrap().insert(origin.to_owned());
                 }
             }
             "Page.navigatedWithinDocument" if event.params["frameId"] == main_frame_id.as_str() => {
@@ -786,9 +787,11 @@ async fn track_loads(
             "Runtime.executionContextCreated" => {
                 let context = &event.params["context"];
 
-                if let (Some(id), Some(frame), Some(true)) =
-                    (context["id"].as_i64(), context.pointer("/auxData/frameId").and_then(Value::as_str), context.pointer("/auxData/isDefault").and_then(Value::as_bool))
-                {
+                if let (Some(id), Some(frame), Some(true)) = (
+                    context["id"].as_i64(),
+                    context.pointer("/auxData/frameId").and_then(Value::as_str),
+                    context.pointer("/auxData/isDefault").and_then(Value::as_bool),
+                ) {
                     contexts.send_modify(|contexts| {
                         contexts.insert(frame.to_owned(), id);
                     });
@@ -823,11 +826,8 @@ fn is_navigation(message: &str) -> bool {
 
 /// The exception's message without its JavaScript stack: "Timed out after 5000ms: #save was not found".
 fn describe_exception(details: &Value) -> String {
-    let description = details
-        .pointer("/exception/description")
-        .or_else(|| details.get("text"))
-        .and_then(Value::as_str)
-        .unwrap_or("JavaScript exception");
+    let description =
+        details.pointer("/exception/description").or_else(|| details.get("text")).and_then(Value::as_str).unwrap_or("JavaScript exception");
 
     let message = description.lines().next().unwrap_or(description);
 

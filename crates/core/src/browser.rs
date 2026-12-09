@@ -64,14 +64,37 @@ impl Default for LaunchOptions {
     }
 }
 
+/// The Chrome to launch when none is given: CHROME_PATH, as setup-chrome and Puppeteer set it,
+/// then the usual install locations, then Chrome or Chromium on the PATH.
 fn default_chrome() -> PathBuf {
-    PathBuf::from(if cfg!(windows) {
-        r"C:\Program Files\Google\Chrome\Application\chrome.exe"
-    } else if cfg!(target_os = "macos") {
-        "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
-    } else {
-        "google-chrome"
-    })
+    let installed = || -> Vec<PathBuf> {
+        if cfg!(windows) {
+            ["PROGRAMFILES", "PROGRAMFILES(X86)", "LOCALAPPDATA"]
+                .iter()
+                .filter_map(std::env::var_os)
+                .map(|root| PathBuf::from(root).join(r"Google\Chrome\Application\chrome.exe"))
+                .collect()
+        } else if cfg!(target_os = "macos") {
+            vec![
+                "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome".into(),
+                "/Applications/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing".into(),
+                "/Applications/Chromium.app/Contents/MacOS/Chromium".into(),
+            ]
+        } else {
+            ["google-chrome", "google-chrome-stable", "chrome", "chromium", "chromium-browser"]
+                .iter()
+                .flat_map(|name| {
+                    std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()).map(move |dir| dir.join(name)).collect::<Vec<_>>()
+                })
+                .collect()
+        }
+    };
+
+    std::env::var_os("CHROME_PATH")
+        .map(PathBuf::from)
+        .filter(|path| path.is_file())
+        .or_else(|| installed().into_iter().find(|path| path.is_file()))
+        .unwrap_or_else(|| PathBuf::from(if cfg!(windows) { "chrome.exe" } else { "google-chrome" }))
 }
 
 /// Chrome's flags: ours, then the caller's. Chrome reads only the last --disable-features, so
@@ -136,10 +159,7 @@ impl Browser {
         let profile = std::env::temp_dir().join(format!("browser-driver-{}-{nanos}", std::process::id()));
 
         let mut command = Command::new(&options.executable);
-        command
-            .arg("--remote-debugging-port=0")
-            .arg(format!("--user-data-dir={}", profile.display()))
-            .args(chrome_arguments(&options));
+        command.arg("--remote-debugging-port=0").arg(format!("--user-data-dir={}", profile.display())).args(chrome_arguments(&options));
 
         let mut child = command
             .arg("about:blank")

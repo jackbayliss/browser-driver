@@ -1,0 +1,22 @@
+name: driverd
+description: Puts the driverd built earlier in this workflow run in place, and points the PHP client at it.
+
+inputs:
+  path:
+    description: Where the browser-driver repository is checked out.
+    default: .
+
+runs:
+  using: composite
+  steps:
+    - uses: actions/download-artifact@v4
+      with:
+        name: driverd-${{ runner.os }}
+        path: ${{ inputs.path }}/target/release
+
+    - shell: bash
+      working-directory: ${{ inputs.path }}
+      run: |
+        binary="$PWD/target/release/driverd"
+        [ "$RUNNER_OS" = Windows ] && binary="$(cygpath -m "$binary").exe" || chmod +x "$binary"
+        echo "BROWSER_DRIVER_BINARY=$binary" >> "$GITHUB_ENV"

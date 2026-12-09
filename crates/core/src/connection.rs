@@ -87,9 +87,7 @@ impl Connection {
             replies.lock().unwrap().clear();
         });
 
-        Ok(Self {
-            inner: Arc::new(Inner { next_id: AtomicU64::new(1), outgoing, pending, events }),
-        })
+        Ok(Self { inner: Arc::new(Inner { next_id: AtomicU64::new(1), outgoing, pending, events }) })
     }
 
     pub async fn call(&self, session_id: Option<&str>, method: &str, params: Value) -> Result<Value> {

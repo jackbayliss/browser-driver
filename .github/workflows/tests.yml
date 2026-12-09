@@ -1,0 +1,237 @@
+name: Tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    # Nightly, so a new Pest, Dusk, Laravel or Chrome release that breaks the driver shows up
+    # before anyone upgrades into it.
+    - cron: '0 4 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  rust:
+    name: Rust (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Check formatting
+        if: runner.os == 'Linux'
+        run: cargo fmt --check
+
+      - name: Lint
+        run: cargo clippy --all-targets --locked -- -D warnings
+
+      - name: Test
+        run: cargo test --locked
+
+      - name: Build driverd
+        run: cargo build --release --locked
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: driverd-${{ runner.os }}
+          path: |
+            target/release/driverd
+            target/release/driverd.exe
+          if-no-files-found: error
+          retention-days: 3
+
+  php:
+    name: PHP client (PHP ${{ matrix.php }}, ${{ matrix.os }})
+    needs: rust
+    runs-on: ${{ matrix.os }}
+
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+        php: ['8.4']
+        include:
+          - os: ubuntu-latest
+            php: '8.5'
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: ./.github/actions/driverd
+
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: ${{ matrix.php }}
+          extensions: gd
+          coverage: none
+
+      - name: Install dependencies
+        working-directory: clients/php
+        run: composer update --prefer-dist --no-interaction --no-progress
+
+      - name: Test
+        working-directory: clients/php
+        run: vendor/bin/pest
+
+  pest-plugin:
+    name: Pest browser plugin ${{ matrix.major }}.x suite
+    needs: rust
+    runs-on: ubuntu-latest
+
+    strategy:
+      fail-fast: false
+      matrix:
+        major: [4, 5]
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: ./.github/actions/driverd
+
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.4'
+          extensions: gd
+          coverage: none
+
+      - name: Find the newest ${{ matrix.major }}.x release
+        id: plugin
+        run: |
+          tag=$(git ls-remote --tags --refs --sort=-v:refname https://github.com/pestphp/pest-plugin-browser 'v${{ matrix.major }}.*' | head -n1 | sed 's|.*refs/tags/||')
+          echo "Testing pestphp/pest-plugin-browser $tag"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@v4
+        with:
+          repository: pestphp/pest-plugin-browser
+          ref: ${{ steps.plugin.outputs.tag }}
+          path: pest-plugin-browser
+
+      - name: Install dependencies
+        working-directory: pest-plugin-browser
+        run: composer update --prefer-dist --no-interaction --no-progress
+
+      - name: Run its browser tests on the driver
+        run: |
+          php .github/scripts/use-driver-in-pest-plugin.php pest-plugin-browser
+          cd pest-plugin-browser
+          # These exercise Playwright itself, which the driver replaces: its trace archive format,
+          # its websocket connection and its server's handling of a second initialize.
+          vendor/bin/pest tests/Browser --filter '^(?!.*(saves a trace|after the Playwright connection closes|after initialization fails))'
+
+      - name: Upload failure screenshots
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pest-plugin-${{ matrix.major }}-screenshots
+          path: pest-plugin-browser/tests/Browser/Screenshots
+          if-no-files-found: ignore
+
+  laravel:
+    name: New Laravel app with ${{ matrix.stack }} (${{ matrix.os }})
+    needs: rust
+    runs-on: ${{ matrix.os }}
+
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+        stack: [dusk, pest]
+
+    defaults:
+      run:
+        shell: bash
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: browser-driver
+
+      - uses: ./browser-driver/.github/actions/driverd
+        with:
+          path: browser-driver
+
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.4'
+          extensions: gd, pdo_sqlite
+          coverage: none
+
+      # No Node, no Playwright and no ChromeDriver: only the Chrome already on the runner.
+      - name: Create the app
+        run: |
+          composer create-project laravel/laravel app --prefer-dist --no-interaction --no-progress
+          cd app
+          composer config repositories.browser-driver path ../browser-driver/clients/php
+          composer require --dev jackbayliss/browser-driver:@dev --no-interaction --no-progress
+
+      - name: Add a Dusk test
+        if: matrix.stack == 'dusk'
+        working-directory: app
+        run: |
+          composer require --dev laravel/dusk --no-interaction --no-progress
+          php artisan dusk:install --no-interaction
+          php -r '
+            $file = "tests/DuskTestCase.php";
+            $source = file_get_contents($file);
+            $source = preg_replace("/abstract class DuskTestCase extends BaseTestCase\R\{/", "$0\n    use \\BrowserDriver\\Dusk\\UsesBrowserDriver;\n", $source, 1, $count);
+            $count === 1 || exit("Could not add the trait to DuskTestCase\n");
+            file_put_contents($file, $source);
+          '
+
+      - name: Add a Pest browser test
+        if: matrix.stack == 'pest'
+        working-directory: app
+        run: |
+          composer remove --dev phpunit/phpunit --no-interaction --no-progress
+          composer require --dev pestphp/pest pestphp/pest-plugin-browser --with-all-dependencies --no-interaction --no-progress
+          mkdir -p tests/Browser
+          cat > tests/Pest.php <<'PHP'
+          <?php
+
+          BrowserDriver\Pest\BrowserDriver::use();
+
+          pest()->extend(Tests\TestCase::class)->in('Feature', 'Browser');
+          PHP
+          cat > tests/Browser/WelcomeTest.php <<'PHP'
+          <?php
+
+          it('shows the welcome page', function () {
+              visit('/')->assertSee('Laravel')->assertNoJavaScriptErrors();
+          });
+          PHP
+
+      - name: Run the Dusk tests on the driver
+        if: matrix.stack == 'dusk'
+        working-directory: app
+        env:
+          APP_URL: http://127.0.0.1:8000
+        run: |
+          php artisan serve --port=8000 > serve.log 2>&1 &
+          php artisan dusk
+
+      - name: Run the Pest browser tests on the driver
+        if: matrix.stack == 'pest'
+        working-directory: app
+        run: vendor/bin/pest tests/Browser

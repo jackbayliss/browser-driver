@@ -48,13 +48,9 @@ async fn main() -> Result<()> {
         }
     }
 
-    for (name, timings) in [
-        ("new_page", create),
-        ("first goto", first_load),
-        ("second goto", second_load),
-        ("one expect", check),
-        ("close", close),
-    ] {
+    for (name, timings) in
+        [("new_page", create), ("first goto", first_load), ("second goto", second_load), ("one expect", check), ("close", close)]
+    {
         println!("{name:<12} {:>7.2} ms", median(timings));
     }
 

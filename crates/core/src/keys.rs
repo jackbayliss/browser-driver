@@ -85,10 +85,8 @@ fn codepoint(name: &str) -> Option<char> {
         _ => {
             if let Some(digit) = name.strip_prefix("numpad").and_then(|n| n.parse::<u32>().ok()).filter(|n| *n < 10) {
                 0x1A + digit
-            } else if let Some(number) = name.strip_prefix('f').and_then(|n| n.parse::<u32>().ok()).filter(|n| (1..=12).contains(n)) {
-                0x30 + number
             } else {
-                return None;
+                0x30 + name.strip_prefix('f').and_then(|n| n.parse::<u32>().ok()).filter(|n| (1..=12).contains(n))?
             }
         }
     };
@@ -302,7 +300,10 @@ mod tests {
     fn types_control_characters_as_their_keys() {
         let events = summary(&[Keys::Text("a\nb\t".into())]);
 
-        assert_eq!(events, ["keyDown a 0", "keyUp a 0", "keyDown Enter 0", "keyUp Enter 0", "keyDown b 0", "keyUp b 0", "rawKeyDown Tab 0", "keyUp Tab 0"]);
+        assert_eq!(
+            events,
+            ["keyDown a 0", "keyUp a 0", "keyDown Enter 0", "keyUp Enter 0", "keyDown b 0", "keyUp b 0", "rawKeyDown Tab 0", "keyUp Tab 0"]
+        );
     }
 
     #[test]

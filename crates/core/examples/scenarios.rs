@@ -30,7 +30,15 @@ async fn main() -> Result<()> {
 
     macro_rules! scenario {
         ($name:literal, $mode:literal, |$page:ident| $body:block) => {
-            report($name, $mode, time(&browser, runs, warmup, |$page| async move { $body; Ok($page) }).await?);
+            report(
+                $name,
+                $mode,
+                time(&browser, runs, warmup, |$page| async move {
+                    $body;
+                    Ok($page)
+                })
+                .await?,
+            );
         };
     }
 
@@ -53,7 +61,12 @@ async fn main() -> Result<()> {
     });
     scenario!("S3", "batched", |page| {
         page.goto(&url("/s3")).await?;
-        page.batch(&[Step::fill("#q", "Item 01"), Step::expect_count(".result", 10), Step::expect_text(".result:nth-child(6)", "Item 015")]).await?;
+        page.batch(&[
+            Step::fill("#q", "Item 01"),
+            Step::expect_count(".result", 10),
+            Step::expect_text(".result:nth-child(6)", "Item 015"),
+        ])
+        .await?;
     });
 
     scenario!("S4", "sequential", |page| {
@@ -72,7 +85,8 @@ async fn main() -> Result<()> {
             Step::expect_text(".dialog-title", "Confirm order"),
             Step::click("#close"),
             Step::expect_gone(".dialog"),
-        ]).await?;
+        ])
+        .await?;
     });
 
     scenario!("S6", "sequential", |page| {
