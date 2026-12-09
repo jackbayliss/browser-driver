@@ -407,8 +407,10 @@ impl Page {
     }
 
     /// Sends any CDP command to the page's session, for features the driver has no command for yet.
+    /// If the command opens a dialog (setting files can fire a change handler that alerts), Chrome
+    /// holds its reply until the dialog closes, so it returns null and leaves the dialog to handle.
     pub async fn cdp(&self, method: &str, params: Value) -> Result<Value> {
-        self.call(method, params).await
+        Ok(self.unless_dialog(self.call(method, params)).await?.unwrap_or(Value::Null))
     }
 
     /// A PNG of the viewport.
@@ -434,10 +436,13 @@ impl Page {
     }
 
     /// Evaluates a JavaScript expression and returns its value, awaiting it if it's a promise.
+    /// A dialog the script opens blocks the page, so that's the end of it: the dialog is left to handle.
     pub async fn evaluate(&self, expression: &str) -> Result<Value> {
-        let result = self
-            .call("Runtime.evaluate", json!({ "expression": expression, "awaitPromise": true, "returnByValue": true }))
-            .await?;
+        let evaluated = self.call("Runtime.evaluate", json!({ "expression": expression, "awaitPromise": true, "returnByValue": true }));
+
+        let Some(result) = self.unless_dialog(evaluated).await? else {
+            return Ok(Value::Null);
+        };
 
         match result.get("exceptionDetails") {
             Some(details) => Err(anyhow!(describe_exception(details))),
