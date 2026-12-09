@@ -264,11 +264,11 @@
 
     const found = (selector, timeout) => until(() => $(selector), timeout, () => `${selector} was not found`);
 
+    // An option in a closed select has no box of its own, so WebDriver judges it by its select.
+    const boxed = (el) => el instanceof HTMLOptionElement || el instanceof HTMLOptGroupElement ? el.closest('select') : el;
+
     const isVisible = (el) => {
-        // An option in a closed select has no box of its own, so WebDriver judges it by its select.
-        if (el instanceof HTMLOptionElement || el instanceof HTMLOptGroupElement) {
-            el = el.closest('select');
-        }
+        el = boxed(el);
 
         if (!el || !el.isConnected) {
             return false;
@@ -282,6 +282,8 @@
     // Displayed as WebDriver means it: visible, and not faded out to opacity 0 by itself or an
     // ancestor. waitFor and waitUntilMissing, assertVisible and assertMissing all use this.
     const isDisplayed = (el) => {
+        el = boxed(el);
+
         if (!isVisible(el)) {
             return false;
         }
