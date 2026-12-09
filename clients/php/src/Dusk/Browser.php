@@ -214,8 +214,13 @@ class Browser extends DuskBrowser
 
     public function waitForTextIn($selector, $text, $seconds = null, $ignoreCase = false)
     {
-        return $this->waiting($seconds, fn () => $this->driverPage->run('sees', [$this->format($selector) ?: 'body', $text, (bool) $ignoreCase]),
+        $this->waiting($seconds, fn () => $this->driverPage->run('sees', [$this->format($selector) ?: 'body', $text, (bool) $ignoreCase]),
             'Waited %s seconds for text "'.$this->escapePercentCharacters($text).'" in selector '.$selector);
+
+        // Dusk waits by polling assertSeeIn(), so the wait counts as an assertion.
+        PHPUnit::assertTrue(true);
+
+        return $this;
     }
 
     public function waitForLink($link, $seconds = null)
@@ -312,6 +317,8 @@ class Browser extends DuskBrowser
     public function assertValue($selector, $value)
     {
         $target = $this->format($selector);
+
+        $this->ensureElementSupportsValueAttribute($this->resolver->findOrFail($selector), $target);
 
         return $this->asserting(
             fn () => $this->driverPage->run('inputValue', [$target, (string) $value]),
