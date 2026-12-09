@@ -662,7 +662,7 @@ class Browser extends DuskBrowser
      */
     protected function leaveFor(string $url): void
     {
-        if (Str::startsWith($this->driverPage->url(), ['http://', 'https://'])) {
+        if ($this->driverPage->visited) {
             $this->driverPage->run('settled');
         }
 
