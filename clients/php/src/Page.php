@@ -7,6 +7,12 @@ class Page
     /**
      * Create a new page instance.
      */
+    /**
+     * Whether this page has been sent anywhere yet. A recycled page still shows the last test's
+     * frozen document until then, and a frozen document runs no scripts.
+     */
+    public bool $visited = false;
+
     public function __construct(
         protected Driver $driver,
         public readonly string $id,
@@ -20,7 +26,10 @@ class Page
      */
     public function goto(string $url): static
     {
-        return $this->tap('goto', ['url' => $url]);
+        $this->tap('goto', ['url' => $url]);
+        $this->visited = true;
+
+        return $this;
     }
 
     /**
