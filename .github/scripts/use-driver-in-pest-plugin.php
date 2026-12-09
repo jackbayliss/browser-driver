@@ -6,7 +6,7 @@
 //     php .github/scripts/use-driver-in-pest-plugin.php path/to/pest-plugin-browser
 
 $plugin = rtrim($argv[1] ?? '', '/\\') ?: exit("Usage: php use-driver-in-pest-plugin.php <pest-plugin-browser checkout>\n");
-$client = str_replace('\\', '/', dirname(__DIR__, 2).'/clients/php/src/');
+$client = str_replace('\\', '/', dirname(__DIR__, 2).'/src/');
 $file = $plugin.'/tests/Pest.php';
 
 $source = file_get_contents($file);

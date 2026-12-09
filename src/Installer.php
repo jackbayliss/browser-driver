@@ -24,7 +24,7 @@ class Installer
             return is_file($binary) ? $binary : throw new DriverException("The driverd binary [{$binary}] does not exist.");
         }
 
-        $local = dirname(__DIR__, 3).'/target/release/'.static::executable('driverd');
+        $local = dirname(__DIR__).'/target/release/'.static::executable('driverd');
 
         if (is_file($local)) {
             return $local;

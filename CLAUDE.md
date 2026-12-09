@@ -19,7 +19,7 @@ These rules come from mistakes already made here. Follow them exactly. If one ge
 
 ## Recycled pages must start clean
 
-Pages are reused between tests, so anything a test can change on a page has to be undone in `Page::reset()` / `reset_emulation()` in `crates/core/src/page.rs`. That covers: cookies, storage, history, viewport, locale, timezone, media, geolocation, user agent, touch, network conditions and permissions. Anything new that a test can set is added there **and** gets a test in `clients/php/tests/Feature/RecyclingTest.php`.
+Pages are reused between tests, so anything a test can change on a page has to be undone in `Page::reset()` / `reset_emulation()` in `crates/core/src/page.rs`. That covers: cookies, storage, history, viewport, locale, timezone, media, geolocation, user agent, touch, network conditions and permissions. Anything new that a test can set is added there **and** gets a test in `tests/Feature/RecyclingTest.php`.
 
 ## Speed is the product
 
@@ -35,7 +35,7 @@ Pages are reused between tests, so anything a test can change on a page has to b
 
 ## Code
 
-- **PHP** (`clients/php`): Laravel style, as Taylor Otwell would write it: expressive names, short methods, docblocks that say *why*. `src/` supports PHP **8.3**, so no property hooks, asymmetric visibility or `new Foo()->bar()`. Tests may use 8.4.
+- **PHP** (`src/`, `bin/`, `pest/`): Laravel style, as Taylor Otwell would write it: expressive names, short methods, docblocks that say *why*. `src/` supports PHP **8.3**, so no property hooks, asymmetric visibility or `new Foo()->bar()`. Tests may use 8.4.
 - **No PHP warnings, even suppressed ones.** Pest reports `@`-suppressed warnings in users' suites. Use `set_error_handler` around calls that can warn (see `Installer::download()`).
 - **Rust**: `cargo fmt` (rustfmt.toml, width 140) and `cargo clippy --all-targets -- -D warnings` must pass.
 - **Chrome flags**: Chrome honours only the last `--disable-features`, so `chrome_arguments()` merges them. Never add a second one.
@@ -43,14 +43,14 @@ Pages are reused between tests, so anything a test can change on a page has to b
 
 ## Versions and releases
 
-- There is one version. It's `[workspace.package] version` in `Cargo.toml`, and `Driver::VERSION` in `clients/php/src/Driver.php` must match it (a test checks). The client refuses a daemon of another version.
+- There is one version. It's `[workspace.package] version` in `Cargo.toml`, and `Driver::VERSION` in `src/Driver.php` must match it (a test checks). The client refuses a daemon of another version.
 - To release: bump both, commit, then tag `vX.Y.Z`. The release workflow checks the tag, builds driverd for every platform and attaches the binaries plus `checksums.txt`. The client downloads the binary for its own version. The workflow also moves the major tag (`v0`, `v1`...) that `uses: jackbayliss/browser-driver@v0` follows, so never tag a release that isn't ready for every action user.
 - Wire protocol changes need a version bump, because old clients and new daemons must not meet silently.
 
 ## Tests
 
-- Every behaviour fix comes with a test in `clients/php/tests` (fixtures in `tests/Fixtures`, served by `php -S` on two origins for cross-origin cases).
-- Run before pushing: `cargo test`, `cargo clippy --all-targets -- -D warnings`, `cargo build --release`, then `cd clients/php && vendor/bin/pest`.
+- Every behaviour fix comes with a test in `tests/Feature` (fixtures in `tests/Fixtures`, served by `php -S` on two origins for cross-origin cases).
+- Run before pushing: `cargo test`, `cargo clippy --all-targets -- -D warnings`, `cargo build --release`, then `composer update && vendor/bin/pest`.
 
 ## Pull requests
 

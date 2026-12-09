@@ -6,7 +6,7 @@
 
 <!-- The tests you added or ran. For speed claims, before and after numbers. -->
 
-- [ ] A test covers the change (`clients/php/tests`, or a Rust test)
+- [ ] A test covers the change (`tests`, or a Rust test)
 - [ ] No test was skipped or excluded to get CI green
 - [ ] Anything a test can change on a page is undone when the page is recycled
 - [ ] README.md is updated for any new setting, behaviour or limitation

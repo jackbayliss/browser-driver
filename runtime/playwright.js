@@ -1,4 +1,4 @@
-// The Playwright half of the in-page runtime, for the Pest adapter (clients/php/src/Pest).
+// The Playwright half of the in-page runtime, for the Pest adapter (src/Pest).
 // Pest's browser API speaks Playwright, so selectors, checks and values are answered here by
 // Playwright's rules, which differ from Dusk's in places, such as visibility and text matching.
 // The driver splices this file into runtime.js where "/* @playwright */" sits, so it shares

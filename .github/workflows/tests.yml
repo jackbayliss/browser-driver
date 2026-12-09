@@ -87,11 +87,9 @@ jobs:
           coverage: none
 
       - name: Install dependencies
-        working-directory: clients/php
         run: composer update --prefer-dist --no-interaction --no-progress
 
       - name: Test
-        working-directory: clients/php
         run: vendor/bin/pest
 
   pest-plugin:
@@ -158,7 +156,7 @@ jobs:
       matrix:
         os: [ubuntu-latest, windows-latest, macos-latest]
         # dusk: Dusk with PHPUnit, as dusk:install sets it up. dusk-pest: Dusk with Pest, running the
-        # Dusk suite in clients/php/tests/Laravel. pest: Pest's browser plugin.
+        # Dusk suite in tests/Laravel. pest: Pest's browser plugin.
         stack: [dusk, dusk-pest, pest]
         include:
           # The same Dusk suite on Dusk's own ChromeDriver, proving the tests describe Dusk itself.
@@ -194,7 +192,7 @@ jobs:
         run: |
           composer create-project laravel/laravel app --prefer-dist --no-interaction --no-progress
           cd app
-          composer config repositories.browser-driver path ../browser-driver/clients/php
+          composer config repositories.browser-driver path ../browser-driver
           composer require --dev jackbayliss/browser-driver:@dev --no-interaction --no-progress
 
       - name: Use Pest
@@ -221,7 +219,7 @@ jobs:
 
       - name: Add the Dusk suite
         if: matrix.stack == 'dusk-pest' || matrix.stack == 'dusk-webdriver'
-        run: cp -R browser-driver/clients/php/tests/Laravel/. app/
+        run: cp -R browser-driver/tests/Laravel/. app/
 
       - name: Install ChromeDriver
         if: matrix.stack == 'dusk-webdriver'

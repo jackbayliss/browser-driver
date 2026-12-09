@@ -1,0 +1,58 @@
+{
+    "name": "jackbayliss/browser-driver",
+    "description": "Run Laravel Dusk and Pest browser tests up to twice as fast: a drop-in replacement for ChromeDriver and Playwright, driving Chrome directly over CDP.",
+    "keywords": [
+        "laravel",
+        "dusk",
+        "pest",
+        "browser testing",
+        "e2e",
+        "end-to-end",
+        "chrome",
+        "chromedriver",
+        "webdriver",
+        "playwright",
+        "cdp",
+        "headless",
+        "testing"
+    ],
+    "homepage": "https://github.com/jackbayliss/browser-driver",
+    "license": "MIT",
+    "type": "library",
+    "authors": [
+        {
+            "name": "Jack Bayliss"
+        }
+    ],
+    "support": {
+        "issues": "https://github.com/jackbayliss/browser-driver/issues",
+        "source": "https://github.com/jackbayliss/browser-driver"
+    },
+    "require": {
+        "php": "^8.3",
+        "ext-json": "*"
+    },
+    "require-dev": {
+        "pestphp/pest": "^5.4",
+        "amphp/socket": "^2.4"
+    },
+    "suggest": {
+        "laravel/dusk": "To run Dusk tests on the driver, with the UsesBrowserDriver trait.",
+        "pestphp/pest-plugin-browser": "To run Pest browser tests on the driver, with BrowserDriver::use()."
+    },
+    "autoload": {
+        "psr-4": {
+            "BrowserDriver\\": "src/"
+        }
+    },
+    "bin": [
+        "bin/browser-driver"
+    ],
+    "config": {
+        "allow-plugins": {
+            "pestphp/pest-plugin": true
+        }
+    },
+    "minimum-stability": "stable",
+    "prefer-stable": true
+}

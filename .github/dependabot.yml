@@ -18,7 +18,7 @@ updates:
         patterns: ['*']
 
   - package-ecosystem: composer
-    directory: /clients/php
+    directory: /
     schedule:
       interval: weekly
     groups:

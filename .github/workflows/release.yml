@@ -22,7 +22,7 @@ jobs:
 
       - run: |
           cargo=$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"/\1/p' Cargo.toml)
-          php=$(sed -n "s/.*const VERSION = '\(.*\)';/\1/p" clients/php/src/Driver.php)
+          php=$(sed -n "s/.*const VERSION = '\(.*\)';/\1/p" src/Driver.php)
           echo "tag $GITHUB_REF_NAME, Cargo.toml $cargo, Driver::VERSION $php"
           [ "$GITHUB_REF_NAME" = "v$cargo" ] && [ "$cargo" = "$php" ]
 

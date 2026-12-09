@@ -211,14 +211,15 @@ Read [CLAUDE.md](CLAUDE.md) first: it holds the rules every change follows, whoe
 crates/core     launches Chrome, speaks CDP, pools and recycles pages
 crates/driverd  the daemon the PHP client talks to (newline-delimited JSON over TCP)
 runtime/        JavaScript injected into every page: waits, actionability, Playwright's selector engines
-clients/php     the PHP package, with the Dusk and Pest adapters
+src/            the PHP package: the client, and the Dusk and Pest adapters
+tests/          its tests, plus the Dusk suite run in a fresh Laravel app (tests/Laravel)
 action.yml      the GitHub Action
 ```
 
 ```bash
 cargo build --release                       # the PHP client uses target/release/driverd when it's there
 cargo test && cargo clippy --all-targets    # Rust
-cd clients/php && composer update && vendor/bin/pest
+composer update && vendor/bin/pest
 ```
 
 To run Pest's browser plugin suite on your build:

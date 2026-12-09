@@ -3,7 +3,7 @@
 use BrowserDriver\Driver;
 
 it('is the same version as the daemon', function () {
-    preg_match('/^\[workspace\.package\]\R+version = "(.+)"/m', file_get_contents(__DIR__.'/../../../../Cargo.toml'), $cargo);
+    preg_match('/^\[workspace\.package\]\R+version = "(.+)"/m', file_get_contents(__DIR__.'/../../Cargo.toml'), $cargo);
 
     expect(Driver::VERSION)->toBe($cargo[1]);
 });
