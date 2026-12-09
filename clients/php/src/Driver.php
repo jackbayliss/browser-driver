@@ -36,6 +36,11 @@ class Driver
     protected ?\Amp\ByteStream\BufferedReader $reader = null;
 
     /**
+     * The driver's version. The daemon must be the same one, and releases are tagged with it.
+     */
+    public const VERSION = '0.1.0';
+
+    /**
      * The id of the last request sent.
      */
     protected int $lastId = 0;
@@ -212,7 +217,16 @@ class Driver
             throw new DriverException("The browser driver failed to start. See {$log}.");
         }
 
-        $address = trim(substr($line, strlen('listening ')));
+        [$address, $daemon] = explode(' ', trim(substr($line, strlen('listening '))), 2) + [1 => 'an older driverd'];
+
+        if ($daemon !== 'driverd/'.static::VERSION) {
+            $this->stop();
+
+            throw new DriverException(sprintf(
+                'The browser driver is %s, but this client needs driverd/%s. Run `vendor/bin/browser-driver install --force`, rebuild with `cargo build --release`, or point BROWSER_DRIVER_BINARY at the matching driverd.',
+                $daemon, static::VERSION,
+            ));
+        }
 
         register_shutdown_function($this->stop(...));
 
@@ -230,22 +244,11 @@ class Driver
     }
 
     /**
-     * Find the daemon binary.
+     * Find the daemon binary, downloading it on first use.
      */
     protected function binary(?string $binary): string
     {
-        $candidates = array_filter([
-            $binary,
-            dirname(__DIR__, 3).'/target/release/driverd'.(PHP_OS_FAMILY === 'Windows' ? '.exe' : ''),
-        ]);
-
-        foreach ($candidates as $candidate) {
-            if (is_file($candidate)) {
-                return $candidate;
-            }
-        }
-
-        throw new DriverException('Could not find the driverd binary. Set BROWSER_DRIVER_BINARY to its path.');
+        return Installer::binary($binary);
     }
 
     /**

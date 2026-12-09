@@ -9,7 +9,7 @@ inputs:
 runs:
   using: composite
   steps:
-    - uses: actions/download-artifact@v4
+    - uses: actions/download-artifact@v8
       with:
         name: driverd-${{ runner.os }}
         path: ${{ inputs.path }}/target/release
@@ -17,6 +17,11 @@ runs:
     - shell: bash
       working-directory: ${{ inputs.path }}
       run: |
-        binary="$PWD/target/release/driverd"
-        [ "$RUNNER_OS" = Windows ] && binary="$(cygpath -m "$binary").exe" || chmod +x "$binary"
+        if [ "$RUNNER_OS" = Windows ]; then
+          binary="$(cygpath -m "$PWD/target/release/driverd.exe")"
+        else
+          binary="$PWD/target/release/driverd"
+          chmod +x "$binary"
+        fi
+        test -f "$binary"
         echo "BROWSER_DRIVER_BINARY=$binary" >> "$GITHUB_ENV"

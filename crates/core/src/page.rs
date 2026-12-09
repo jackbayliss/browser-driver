@@ -127,8 +127,6 @@ pub struct Page {
     timeout_ms: u64,
     /// The main-world execution context of every frame, by frame id, kept up to date from events.
     contexts: watch::Receiver<HashMap<String, i64>>,
-    /// What the page sent through the report binding, not yet collected.
-    reports: Arc<Mutex<Vec<String>>>,
 }
 
 impl Page {
@@ -144,7 +142,7 @@ impl Page {
 
         let (state, load) = watch::channel(LoadState::default());
         let (dialog_state, dialog) = watch::channel(None);
-        let (url, origins, reports) = (Arc::default(), Arc::default(), Arc::default());
+        let (url, origins) = (Arc::default(), Arc::default());
         let (frame_contexts, contexts) = watch::channel(HashMap::new());
         let listener = tokio::spawn(track_loads(
             connection.events(),
@@ -154,7 +152,6 @@ impl Page {
             dialog_state,
             Arc::clone(&url),
             Arc::clone(&origins),
-            Arc::clone(&reports),
             frame_contexts,
         ));
 
@@ -183,7 +180,6 @@ impl Page {
             listener,
             timeout_ms: 5_000,
             contexts,
-            reports,
         })
     }
 
@@ -472,7 +468,7 @@ impl Page {
 
     /// Everything the page has sent through the report binding since the last time, oldest first.
     pub fn take_reports(&self) -> Vec<String> {
-        std::mem::take(&mut *self.reports.lock().unwrap())
+        self.connection.take_reports(&self.session_id)
     }
 
     /// The open JavaScript dialog: its type, message and default prompt text, or None.
@@ -649,7 +645,7 @@ impl Page {
             self.reset_emulation(),
         )?;
         self.frozen.store(true, Ordering::Relaxed);
-        self.reports.lock().unwrap().clear();
+        self.take_reports();
 
         let origins: Vec<String> = self.origins.lock().unwrap().drain().collect();
         let clear_origins = futures_util::future::try_join_all(
@@ -743,7 +739,6 @@ async fn track_loads(
     dialog: watch::Sender<Option<Value>>,
     url: Arc<Mutex<String>>,
     origins: Arc<Mutex<HashSet<String>>>,
-    reports: Arc<Mutex<Vec<String>>>,
     contexts: watch::Sender<HashMap<String, i64>>,
 ) {
     loop {
@@ -802,9 +797,6 @@ async fn track_loads(
                 contexts.send_modify(|contexts| contexts.retain(|_, context| Some(*context) != id));
             }
             "Runtime.executionContextsCleared" => contexts.send_modify(HashMap::clear),
-            "Runtime.bindingCalled" if event.params["name"] == REPORT_BINDING => {
-                reports.lock().unwrap().push(event.params["payload"].as_str().unwrap_or_default().to_owned());
-            }
             "Page.javascriptDialogOpening" => {
                 dialog.send_replace(Some(event.params.clone()));
             }

@@ -1,0 +1,58 @@
+# browser-driver
+
+Runs existing Laravel Dusk and Pest browser tests on a Rust daemon that drives Chrome over CDP, about twice as fast, with no changes to the tests. Read README.md first.
+
+These rules come from mistakes already made here. Follow them exactly. If one gets in the way, stop and ask; don't work around it.
+
+## The promise
+
+- **Users never change their tests.** Dusk's `Browser` API and Pest's `visit()` API behave exactly as upstream. If the driver behaves differently, the driver is wrong.
+- **It just works.** `composer require --dev` plus one line (Pest) or one trait (Dusk) is the whole install: no Node, Playwright, ChromeDriver or config. Every manual step a user has to take is a bug.
+- **Unsupported is loud.** A Playwright message the protocol doesn't handle throws "The browser driver doesn't support Playwright's X on Y yet". Never answer one with a silent success to make a test pass. The only deliberate no-op is tracing, and the README documents it.
+- **Escape hatches stay working.** `BROWSER_DRIVER=playwright` (Pest) and `BROWSER_DRIVER=webdriver` (Dusk) must put users back on upstream untouched.
+
+## Parity is measured, not claimed
+
+- CI runs pestphp/pest-plugin-browser's own suite (newest 4.x and 5.x) on the driver. Its `--filter` excludes three tests that exercise Playwright itself: the trace archive, the websocket property and a second `initialize`. **Never add an exclusion, skip or `markTestIncomplete` to make CI green.** Fix the driver, or ask.
+- CI also builds brand-new Laravel apps with Dusk and with Pest on Linux, macOS and Windows. A change that needs a user to do more than those jobs do breaks the promise.
+- To work on parity locally: clone the plugin, run `.github/scripts/use-driver-in-pest-plugin.php` on it, run `vendor/bin/pest tests/Browser`, and compare with Playwright when unsure what upstream does.
+
+## Recycled pages must start clean
+
+Pages are reused between tests, so anything a test can change on a page has to be undone in `Page::reset()` / `reset_emulation()` in `crates/core/src/page.rs`. That covers: cookies, storage, history, viewport, locale, timezone, media, geolocation, user agent, touch, network conditions and permissions. Anything new that a test can set is added there **and** gets a test in `clients/php/tests/Feature/RecyclingTest.php`.
+
+## Speed is the product
+
+- Waits run in the page and are event-driven (MutationObserver and animation events). Never poll over the wire, and never add `sleep`s to fix a flake. Find the race.
+- Don't leave a CDP domain enabled on every page unless it's needed: each one streams events for every page. `Network` is turned on only while a test is offline, and reset turns it off.
+- Independent CDP calls go out together (`tokio::join!` / `try_join!`), in one round trip.
+- Before claiming a speed-up, measure it on the bench or the Pest suite and give before and after numbers.
+
+## Ordering and races
+
+- Replies and events arrive on one websocket, in order. Anything that must be seen before a later reply (page reports through `__driverReport`) is recorded in the connection's read loop (`connection.rs`), **not** in a listener task, which can fall behind.
+- A flaky test is a real bug. Run it in a loop (`for i in $(seq 1 12)`) until it passes every time.
+
+## Code
+
+- **PHP** (`clients/php`): Laravel style, as Taylor Otwell would write it: expressive names, short methods, docblocks that say *why*. `src/` supports PHP **8.3**, so no property hooks, asymmetric visibility or `new Foo()->bar()`. Tests may use 8.4.
+- **No PHP warnings, even suppressed ones.** Pest reports `@`-suppressed warnings in users' suites. Use `set_error_handler` around calls that can warn (see `Installer::download()`).
+- **Rust**: `cargo fmt` (rustfmt.toml, width 140) and `cargo clippy --all-targets -- -D warnings` must pass.
+- **Chrome flags**: Chrome honours only the last `--disable-features`, so `chrome_arguments()` merges them. Never add a second one.
+- **Runtime JS** (`runtime/`) is compiled into the binary with `include_str!`. Rebuild driverd after changing it.
+
+## Versions and releases
+
+- There is one version. It's `[workspace.package] version` in `Cargo.toml`, and `Driver::VERSION` in `clients/php/src/Driver.php` must match it (a test checks). The client refuses a daemon of another version.
+- To release: bump both, commit, then tag `vX.Y.Z`. The release workflow checks the tag, builds driverd for every platform and attaches the binaries plus `checksums.txt`. The client downloads the binary for its own version.
+- Wire protocol changes need a version bump, because old clients and new daemons must not meet silently.
+
+## Tests
+
+- Every behaviour fix comes with a test in `clients/php/tests` (fixtures in `tests/Fixtures`, served by `php -S` on two origins for cross-origin cases).
+- Run before pushing: `cargo test`, `cargo clippy --all-targets -- -D warnings`, `cargo build --release`, then `cd clients/php && vendor/bin/pest`.
+
+## Git
+
+- No AI attribution: no `Co-Authored-By` trailers or "Generated with" lines. Commits are authored by the person you're working for.
+- Contributors open pull requests, and CI must be green. Keep commit messages short, saying what changed and why.

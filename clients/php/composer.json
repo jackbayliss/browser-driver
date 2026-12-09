@@ -10,6 +10,9 @@
     "suggest": {
         "laravel/dusk": "To run existing Dusk tests on the driver with the UsesBrowserDriver trait."
     },
+    "bin": [
+        "bin/browser-driver"
+    ],
     "autoload": {
         "psr-4": {
             "BrowserDriver\\": "src/"

@@ -9,6 +9,8 @@ use tokio::net::TcpStream;
 use tokio::sync::{broadcast, mpsc, oneshot};
 use tokio_tungstenite::tungstenite::Message;
 
+use crate::page::REPORT_BINDING;
+
 /// A CDP event, tagged with the session it belongs to.
 #[derive(Clone, Debug)]
 pub struct Event {
@@ -19,6 +21,7 @@ pub struct Event {
 
 type Reply = std::result::Result<Value, String>;
 type Pending = Arc<Mutex<HashMap<u64, oneshot::Sender<Reply>>>>;
+type Reports = Arc<Mutex<HashMap<Arc<str>, Vec<String>>>>;
 
 /// One websocket to Chrome, shared by every page. Commands are written in the order they're
 /// first polled, so independent commands can be joined and sent in a single round trip.
@@ -32,6 +35,7 @@ struct Inner {
     outgoing: mpsc::UnboundedSender<Message>,
     pending: Pending,
     events: broadcast::Sender<Event>,
+    reports: Reports,
 }
 
 impl Connection {
@@ -50,6 +54,7 @@ impl Connection {
         let (outgoing, mut queue) = mpsc::unbounded_channel::<Message>();
         let pending: Pending = Arc::default();
         let (events, _) = broadcast::channel(4096);
+        let reports: Reports = Arc::default();
 
         tokio::spawn(async move {
             while let Some(message) = queue.recv().await {
@@ -61,6 +66,7 @@ impl Connection {
 
         let replies = pending.clone();
         let broadcaster = events.clone();
+        let reported = reports.clone();
 
         tokio::spawn(async move {
             while let Some(Ok(message)) = source.next().await {
@@ -75,6 +81,17 @@ impl Connection {
                         });
                     }
                 } else if let Some(method) = value.get("method").and_then(Value::as_str) {
+                    // Kept here rather than by a listener, so a report is in before the reply to any
+                    // command that comes after it on the wire.
+                    if method == "Runtime.bindingCalled"
+                        && value["params"]["name"] == REPORT_BINDING
+                        && let Some(session_id) = value.get("sessionId").and_then(Value::as_str)
+                    {
+                        let payload = value["params"]["payload"].as_str().unwrap_or_default().to_owned();
+                        reported.lock().unwrap().entry(session_id.into()).or_default().push(payload);
+                        continue;
+                    }
+
                     let _ = broadcaster.send(Event {
                         session_id: value.get("sessionId").and_then(Value::as_str).map(Into::into),
                         method: method.to_owned(),
@@ -87,7 +104,7 @@ impl Connection {
             replies.lock().unwrap().clear();
         });
 
-        Ok(Self { inner: Arc::new(Inner { next_id: AtomicU64::new(1), outgoing, pending, events }) })
+        Ok(Self { inner: Arc::new(Inner { next_id: AtomicU64::new(1), outgoing, pending, events, reports }) })
     }
 
     pub async fn call(&self, session_id: Option<&str>, method: &str, params: Value) -> Result<Value> {
@@ -119,6 +136,11 @@ impl Connection {
                 Err(_) => Err(anyhow!("{method}: connection closed")),
             }
         }
+    }
+
+    /// What the session's pages sent through the report binding since the last time, oldest first.
+    pub fn take_reports(&self, session_id: &str) -> Vec<String> {
+        self.inner.reports.lock().unwrap().remove(session_id).unwrap_or_default()
     }
 
     pub fn events(&self) -> broadcast::Receiver<Event> {

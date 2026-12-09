@@ -1,3 +1,8 @@
 [workspace]
 members = ["crates/*"]
 resolver = "3"
+
+# The one version of the driver: the PHP client's Driver::VERSION matches it, and releases are tagged with it.
+[workspace.package]
+version = "0.1.0"
+edition = "2024"

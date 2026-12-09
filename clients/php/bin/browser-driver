@@ -1,0 +1,31 @@
+#!/usr/bin/env php
+<?php
+
+// browser-driver install [--force]
+//
+// Downloads the driverd binary for this version and prints its path. The driver does this on its
+// own the first time it runs; this is for warming a CI cache or a Docker image ahead of time.
+
+foreach ([__DIR__.'/../../../autoload.php', __DIR__.'/../vendor/autoload.php'] as $autoload) {
+    if (is_file($autoload)) {
+        require $autoload;
+        break;
+    }
+}
+
+use BrowserDriver\DriverException;
+use BrowserDriver\Installer;
+
+$command = $argv[1] ?? 'help';
+
+if ($command !== 'install') {
+    fwrite(STDERR, "Usage: browser-driver install [--force]\n");
+    exit($command === 'help' ? 0 : 1);
+}
+
+try {
+    echo Installer::install(force: in_array('--force', $argv, true)).PHP_EOL;
+} catch (DriverException $exception) {
+    fwrite(STDERR, $exception->getMessage().PHP_EOL);
+    exit(1);
+}

@@ -4,7 +4,7 @@
 //! and gets exactly one reply, `{"id": 1, "ok": true, "value": ...}` or `{"id": 1, "ok": false, "error": "..."}`.
 //! A reply to a page's command also carries `"reports": [...]`: the strings the page has passed to
 //! `__driverReport()` since its last reply, when there are any.
-//! On start the daemon prints `listening 127.0.0.1:<port>` on stdout. It exits when stdin closes,
+//! On start the daemon prints `listening 127.0.0.1:<port> driverd/<version>` on stdout. It exits when stdin closes,
 //! so it never outlives the process that started it.
 
 use std::collections::HashMap;
@@ -18,13 +18,21 @@ use serde_json::{Map, Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{TcpListener, TcpStream};
 
+/// The driver's version, shared by every crate in the workspace.
+const VERSION: &str = env!("CARGO_PKG_VERSION");
+
 #[tokio::main]
 async fn main() -> Result<()> {
+    if std::env::args().any(|arg| arg == "--version") {
+        println!("driverd {VERSION}");
+        return Ok(());
+    }
+
     let browser = Arc::new(Browser::launch(options_from_args()?).await?);
     let listener = TcpListener::bind("127.0.0.1:0").await?;
 
     let mut stdout = tokio::io::stdout();
-    stdout.write_all(format!("listening {}\n", listener.local_addr()?).as_bytes()).await?;
+    stdout.write_all(format!("listening {} driverd/{VERSION}\n", listener.local_addr()?).as_bytes()).await?;
     stdout.flush().await?;
 
     let watchdog = Arc::clone(&browser);

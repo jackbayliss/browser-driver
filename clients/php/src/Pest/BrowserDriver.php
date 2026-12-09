@@ -12,7 +12,8 @@ use Pest\Browser\ServerManager;
  *     BrowserDriver\Pest\BrowserDriver::use();
  *
  * Everything else about Pest's browser plugin stays: its API, its in-process HTTP server (so tests
- * can use RefreshDatabase and actingAs()), screenshots on failure. See README.md alongside.
+ * can use RefreshDatabase and actingAs()), screenshots on failure. Set BROWSER_DRIVER=playwright
+ * to run on Playwright again.
  */
 final class BrowserDriver
 {
@@ -32,7 +33,7 @@ final class BrowserDriver
     {
         self::$options = $options;
 
-        if (self::$installed) {
+        if (self::$installed || self::usingPlaywright()) {
             return;
         }
 
@@ -48,6 +49,14 @@ final class BrowserDriver
         Closure::bind(static function (): void {
             ServerManager::instance()->playwright = new DriverServer;
         }, null, ServerManager::class)();
+    }
+
+    /**
+     * Whether this run should use Pest's own Playwright browsers.
+     */
+    public static function usingPlaywright(): bool
+    {
+        return ($_ENV['BROWSER_DRIVER'] ?? $_SERVER['BROWSER_DRIVER'] ?? getenv('BROWSER_DRIVER')) === 'playwright';
     }
 
     /**
