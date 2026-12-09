@@ -126,6 +126,22 @@ it('collects what the page reports, across navigations', function () {
         ->and($page->reports())->toBe([]);
 });
 
+it('collects console messages and uncaught errors, as WebDriver does', function () {
+    $page = page()->goto(fixtureUrl('basics.html'));
+
+    $page->evaluate("console.error('Broken', 42); setTimeout(() => { throw new Error('Boom') })");
+    $page->evaluate('new Promise((resolve) => setTimeout(resolve, 20))');
+
+    $logs = $page->logs();
+
+    expect($logs)->toHaveCount(2)
+        ->and($logs[0])->toMatchArray(['level' => 'SEVERE', 'source' => 'console-api'])
+        ->and($logs[0]['message'])->toEndWith('"Broken 42"')
+        ->and($logs[1])->toMatchArray(['level' => 'SEVERE', 'source' => 'javascript'])
+        ->and($logs[1]['message'])->toContain('Uncaught Error: Boom')
+        ->and($page->logs())->toBe([]);
+});
+
 it('saves screenshots', function () {
     $path = sys_get_temp_dir().DIRECTORY_SEPARATOR.'browser-driver-tests'.DIRECTORY_SEPARATOR.'shot.png';
     @unlink($path);

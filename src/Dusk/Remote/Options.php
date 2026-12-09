@@ -93,8 +93,12 @@ class Options
         return $this->window();
     }
 
+    /**
+     * WebDriver's browser log: the page's console messages and uncaught errors since the last
+     * call. Dusk stores it on failure, and with storeConsoleLog().
+     */
     public function getLog($type)
     {
-        return [];
+        return $type === 'browser' ? $this->page->logs() : [];
     }
 }

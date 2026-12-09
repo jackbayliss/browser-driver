@@ -471,6 +471,11 @@ impl Page {
         self.connection.take_reports(&self.session_id)
     }
 
+    /// The page's console messages and uncaught errors since the last time, as WebDriver's browser log has them.
+    pub fn take_logs(&self) -> Vec<Value> {
+        self.connection.take_logs(&self.session_id)
+    }
+
     /// The open JavaScript dialog: its type, message and default prompt text, or None.
     pub fn dialog(&self) -> Option<Value> {
         self.dialog.borrow().clone()
@@ -646,6 +651,7 @@ impl Page {
         )?;
         self.frozen.store(true, Ordering::Relaxed);
         self.take_reports();
+        self.take_logs();
 
         let origins: Vec<String> = self.origins.lock().unwrap().drain().collect();
         let clear_origins = futures_util::future::try_join_all(

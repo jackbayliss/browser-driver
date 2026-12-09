@@ -6,6 +6,7 @@ use BrowserDriver\DriverException;
 use BrowserDriver\Page;
 use Facebook\WebDriver\Exception\NoSuchElementException;
 use Facebook\WebDriver\Exception\StaleElementReferenceException;
+use Facebook\WebDriver\Remote\DesiredCapabilities;
 use Facebook\WebDriver\WebDriverBy;
 
 /**
@@ -111,6 +112,14 @@ class RemoteDriver
     public function getKeyboard()
     {
         return new RemoteKeyboard($this);
+    }
+
+    /**
+     * The browser is Chrome, which tells Dusk it can read the browser log.
+     */
+    public function getCapabilities()
+    {
+        return DesiredCapabilities::chrome();
     }
 
     public function takeScreenshot($path = null)

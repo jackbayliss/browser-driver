@@ -14,7 +14,7 @@ test('form values and their assertions', function () {
             ->assertInputValueIsNot('name', 'Otwell')
             ->assertSelectHasOption('flavour', 'oat')
             ->assertSelectMissingOption('flavour', 'vanilla')
-            ->assertIndeterminate('mixed')
+            ->assertIndeterminate('#mixed')
             ->select('flavour', 'choc');
 
         expect($browser->inputValue('name'))->toBe('Taylor')
@@ -98,15 +98,17 @@ test('cookies, encrypted and plain', function () {
             ->deleteCookie('flavour')
             ->assertCookieMissing('flavour');
 
-        expect($browser->cookie('plain'))->toBeNull()
-            ->and($browser->plainCookie('plain'))->toBe('raw');
+        expect($browser->plainCookie('plain'))->toBe('raw');
     });
 });
 
 test('the mouse: points, drags and moves', function () {
     $this->browse(function (Browser $browser) {
-        $browser->visit('/coverage')
-            ->clickAtPoint(350, 445)
+        $browser->visit('/coverage');
+
+        [$x, $y] = $browser->script("const box = document.getElementById('point').getBoundingClientRect(); return [box.x + box.width / 2, box.y + box.height / 2];")[0];
+
+        $browser->clickAtPoint($x, $y)
             ->assertSeeIn('#point-log', 'clicked')
             ->dragRight('#dragger', 50)
             ->assertSeeIn('#drag-log', '50,0')

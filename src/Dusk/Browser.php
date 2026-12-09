@@ -447,11 +447,6 @@ class Browser extends DuskBrowser
         return $this->glide($fromX + $x, $fromY + $y)->mouseButton('mouseReleased');
     }
 
-    public function storeConsoleLog($name)
-    {
-        return $this;
-    }
-
     public function resize($width, $height)
     {
         $this->driverPage->cdp('Emulation.setDeviceMetricsOverride', [

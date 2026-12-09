@@ -1,0 +1,42 @@
+name: Bug report
+description: A test passes on Dusk's WebDriver or Pest's Playwright, but not on Browser Driver.
+body:
+  - type: markdown
+    attributes:
+      value: First check whether the test passes with `BROWSER_DRIVER=webdriver` (Dusk) or `BROWSER_DRIVER=playwright` (Pest). If it fails there too, it's not a Browser Driver bug.
+  - type: dropdown
+    id: framework
+    attributes:
+      label: Test framework
+      options: [Laravel Dusk, Pest browser plugin]
+    validations:
+      required: true
+  - type: textarea
+    id: test
+    attributes:
+      label: The smallest test that shows it
+      description: The test, and the HTML it runs against if that matters.
+      render: php
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: What happens, and what happens on WebDriver or Playwright
+      description: Include the full error message.
+    validations:
+      required: true
+  - type: input
+    id: versions
+    attributes:
+      label: Versions
+      placeholder: browser-driver 0.1.0, Dusk 8.9, Pest 5.3, Chrome 131, PHP 8.4
+    validations:
+      required: true
+  - type: dropdown
+    id: os
+    attributes:
+      label: Operating system
+      options: [Linux, macOS, Windows, Docker]
+    validations:
+      required: true

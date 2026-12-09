@@ -229,3 +229,7 @@ git clone https://github.com/pestphp/pest-plugin-browser && cd pest-plugin-brows
 php ../browser-driver/.github/scripts/use-driver-in-pest-plugin.php .
 vendor/bin/pest tests/Browser
 ```
+
+## License
+
+Browser Driver is open-source software licensed under the [MIT license](LICENSE.md).

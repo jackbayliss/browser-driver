@@ -268,6 +268,17 @@ class Page
     }
 
     /**
+     * The page's console messages and uncaught errors since the last call, oldest first, as
+     * WebDriver's browser log gives them: level, message, source and timestamp.
+     *
+     * @return list<array{level: string, message: string, source: string, timestamp: int}>
+     */
+    public function logs(): array
+    {
+        return $this->send('logs');
+    }
+
+    /**
      * Everything the page has passed to __driverReport() since the last call, oldest first. Every
      * frame of the page has the function, it keeps working across navigations, and what's sent
      * reaches the client with its next command, so nothing a page reports before it navigates is lost.

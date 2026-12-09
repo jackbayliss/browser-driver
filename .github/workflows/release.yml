@@ -2,12 +2,17 @@ name: Release
 
 # Push a tag like v0.2.0 to build driverd for every platform and attach it to that release. The
 # PHP client downloads the binary that matches its own version, so the two always agree.
+# Without a tag (run by hand, or on a pull request that touches the build), it builds every
+# binary and stops there, so a broken platform shows up before release day.
 on:
   push:
     tags: ['v*']
+  pull_request:
+    paths: ['Cargo.toml', 'Cargo.lock', 'crates/**', 'runtime/**', '.github/workflows/release.yml']
+  workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 env:
   CARGO_TERM_COLOR: always
@@ -15,6 +20,7 @@ env:
 jobs:
   version:
     name: Check the tag matches the version
+    if: startsWith(github.ref, 'refs/tags/')
     runs-on: ubuntu-latest
 
     steps:
@@ -29,6 +35,7 @@ jobs:
   build:
     name: driverd-${{ matrix.name }}
     needs: version
+    if: ${{ !cancelled() && needs.version.result != 'failure' }}
     runs-on: ${{ matrix.os }}
 
     strategy:
@@ -60,6 +67,11 @@ jobs:
           mkdir dist
           cp target/${{ matrix.target }}/release/driverd${{ matrix.ext }} dist/driverd-${{ matrix.name }}${{ matrix.ext }}
 
+      - name: Check it runs
+        if: matrix.name != 'darwin-x64'
+        shell: bash
+        run: dist/driverd-${{ matrix.name }}${{ matrix.ext }} --version
+
       - uses: actions/upload-artifact@v7
         with:
           name: driverd-${{ matrix.name }}
@@ -67,7 +79,11 @@ jobs:
 
   release:
     needs: build
+    if: startsWith(github.ref, 'refs/tags/')
     runs-on: ubuntu-latest
+
+    permissions:
+      contents: write
 
     steps:
       - uses: actions/checkout@v7

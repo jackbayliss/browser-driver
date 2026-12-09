@@ -195,6 +195,20 @@ jobs:
           composer config repositories.browser-driver path ../browser-driver
           composer require --dev jackbayliss/browser-driver:@dev --no-interaction --no-progress
 
+      # Users' first run downloads driverd from the release for their version. Serve the one built
+      # above the same way, so download, checksum and cache all run as they will for real.
+      - name: Pretend to be the release
+        working-directory: app
+        run: |
+          version=$(php -r 'require "vendor/autoload.php"; echo "v".BrowserDriver\Driver::VERSION;')
+          file=$(php -r 'require "vendor/autoload.php"; echo "driverd-".BrowserDriver\Installer::platform().(PHP_OS_FAMILY === "Windows" ? ".exe" : "");')
+          mkdir -p "../release/$version"
+          cp "$BROWSER_DRIVER_BINARY" "../release/$version/$file"
+          php -r 'echo hash_file("sha256", $argv[1])."  ".$argv[2]."\n";' "../release/$version/$file" "$file" > "../release/$version/checksums.txt"
+          php -S 127.0.0.1:8999 -t ../release > ../release.log 2>&1 &
+          echo "BROWSER_DRIVER_DOWNLOAD_URL=http://127.0.0.1:8999" >> "$GITHUB_ENV"
+          echo "BROWSER_DRIVER_BINARY=" >> "$GITHUB_ENV"
+
       - name: Use Pest
         if: matrix.stack == 'dusk-pest' || matrix.stack == 'dusk-webdriver'
         working-directory: app
@@ -261,4 +275,8 @@ jobs:
       - name: Run the Pest browser tests on the driver
         if: matrix.stack == 'pest'
         working-directory: app
-        run: vendor/bin/pest tests/Browser
+        run: vendor/bin/pest tests/Browser --parallel --processes=2
+
+      - name: Check the driver came from the download
+        if: matrix.stack != 'dusk-webdriver'
+        run: ls -R "$BROWSER_DRIVER_CACHE" | grep driverd-
