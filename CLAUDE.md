@@ -32,7 +32,7 @@ Pages are reused between tests, so anything a test can change on a page has to b
 ## Ordering and races
 
 - Replies and events arrive on one websocket, in order. Anything that must be seen before a later reply (page reports through `__driverReport`) is recorded in the connection's read loop (`connection.rs`), **not** in a listener task, which can fall behind.
-- A flaky test is a real bug. Run it in a loop (`for i in $(seq 1 12)`) until it passes every time. If it only flakes in CI, the Flaky hunt workflow repeats any test many times on any OS: `gh workflow run flaky-hunt.yml -f filter="..." -f os=ubuntu-latest`.
+- A flaky test is a real bug. Run it in a loop (`for i in $(seq 1 12)`) until it passes every time.
 
 ## Code
 
