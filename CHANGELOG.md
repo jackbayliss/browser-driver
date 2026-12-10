@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.2.1
+
+- Dragging onto a target below the fold no longer scrolls the source out from under the pointer, so the drop lands where it should
+
 ## v0.2.0
 
 - Native HTML5 drag and drop: `draggable` elements, and SortableJS without `forceFallback`, drag and drop in Dusk's `drag()` and `dragOffset()` and Pest's `drag()`. The drag is handed over from Chrome and carried on with drag events, as Playwright does, so no step is merged away. ChromeDriver can't do this, so Dusk apps no longer need `forceFallback` to be tested
