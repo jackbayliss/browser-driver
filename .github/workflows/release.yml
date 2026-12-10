@@ -146,11 +146,25 @@ jobs:
           path: dist
           merge-multiple: true
 
+      # Pushed with git rather than made by the releases API, which refuses this token a new tag
+      # on a commit that changes a workflow: that needs the workflows permission, which it can't have.
+      - name: Tag the tested commit
+        env:
+          TAG: ${{ needs.version.outputs.tag }}
+          SHA: ${{ needs.version.outputs.sha }}
+        run: |
+          if git ls-remote --exit-code --tags origin "refs/tags/$TAG" > /dev/null; then
+            echo "$TAG is already tagged."
+          else
+            git fetch --no-tags origin "$SHA"
+            git tag "$TAG" "$SHA"
+            git push origin "refs/tags/$TAG"
+          fi
+
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.version.outputs.tag }}
-          SHA: ${{ needs.version.outputs.sha }}
         run: |
           cd dist
           sha256sum driverd-* > checksums.txt
@@ -169,9 +183,8 @@ jobs:
               ;;
           esac
 
-          # The tag is made at the tested commit when the draft is published, if it isn't there yet.
           gh release create "$TAG" driverd-* checksums.txt --repo "$GITHUB_REPOSITORY" \
-            --draft --target "$SHA" --title "$TAG" --generate-notes
+            --draft --verify-tag --title "$TAG" --generate-notes
           gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false --latest
 
       # `uses: jackbayliss/browser-driver@v0` follows the newest release of its major version.
