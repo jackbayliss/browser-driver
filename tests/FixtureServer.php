@@ -25,11 +25,28 @@ final class FixtureServer
     }
 
     /**
+     * Started on a free port, and again on another if something else takes the port first. The
+     * port is free when it's picked, but only until php -S binds it, which on Windows is long
+     * enough for the system to hand it out again.
+     *
      * @return array{process: resource, port: int}
      */
     private static function start(): array
     {
-        $port = self::freePort();
+        for ($attempt = 0; $attempt < 3; $attempt++) {
+            if ($server = self::startOn(self::freePort())) {
+                return $server;
+            }
+        }
+
+        throw new RuntimeException("The fixture server didn't start.");
+    }
+
+    /**
+     * @return array{process: resource, port: int}|null
+     */
+    private static function startOn(int $port): ?array
+    {
         $fixtures = __DIR__.DIRECTORY_SEPARATOR.'Fixtures';
 
         $process = proc_open(
@@ -42,14 +59,15 @@ final class FixtureServer
             throw new RuntimeException('Could not start the fixture server.');
         }
 
-        register_shutdown_function(static fn () => proc_terminate($process));
+        // Anything listening on the port would accept a connection, so it's only ours once it answers as the router does.
+        $ready = stream_context_create(['http' => ['timeout' => 0.5]]);
 
         set_error_handler(static fn (): bool => true);
 
         try {
-            for ($attempt = 0; $attempt < 100; $attempt++) {
-                if ($socket = fsockopen('127.0.0.1', $port, $code, $message, 0.1)) {
-                    fclose($socket);
+            for ($attempt = 0; $attempt < 100 && proc_get_status($process)['running']; $attempt++) {
+                if (file_get_contents('http://127.0.0.1:'.$port.'/ready', context: $ready) === 'fixtures') {
+                    register_shutdown_function(static fn () => proc_terminate($process));
 
                     return ['process' => $process, 'port' => $port];
                 }
@@ -60,7 +78,9 @@ final class FixtureServer
             restore_error_handler();
         }
 
-        throw new RuntimeException("The fixture server didn't start on port {$port}.");
+        proc_terminate($process);
+
+        return null;
     }
 
     private static function freePort(): int

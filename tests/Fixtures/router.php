@@ -21,6 +21,10 @@ if (preg_match('#^/releases/(v[\d.]+)/(.+)$#', $path, $release)) {
 }
 
 switch ($path) {
+    case '/ready':
+        echo 'fixtures';
+
+        return true;
     case '/set-cookie':
         setcookie('flavour', 'oatmeal', ['path' => '/']);
         echo '<p id="done">Cookie set</p>';
