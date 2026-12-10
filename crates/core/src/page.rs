@@ -50,6 +50,24 @@ impl Default for ClickOptions {
     }
 }
 
+/// Where a drag ends: on another element, or a distance from where it started.
+#[derive(Clone, Debug)]
+pub enum DragTarget {
+    Element(String),
+    Offset(f64, f64),
+}
+
+/// How many moves a drag makes on its way, so drag handlers see the pointer travel rather than jump.
+const DRAG_STEPS: u32 = 5;
+
+/// How long a drag holds over its target before letting go, as a hand does. SortableJS ignores
+/// drag-over for 30ms after each move it makes, and in fallback mode checks what's under the
+/// pointer on a 50ms interval, so a release any sooner is missed.
+const DRAG_HOLD_MS: u64 = 120;
+
+/// How far the pointer travels before Chrome starts a native drag, if one is going to start.
+const DRAG_THRESHOLD: f64 = 5.0;
+
 #[derive(Clone, Copy, Debug, Default)]
 struct LoadState {
     loads: u64,
@@ -275,6 +293,149 @@ impl Page {
         }
 
         Ok(Some((x, y)))
+    }
+
+    /// Drags the element to the target with trusted input, returning where the pointer ends up.
+    ///
+    /// It's pressed, moved in steps and released, as a hand would. If that begins a native HTML5
+    /// drag (a `draggable` element, or SortableJS out of fallback mode), Chrome hands the drag over
+    /// and the rest of it is sent as drag events, each one handled before the next, as Playwright
+    /// does. Mouse moves sent together would be merged into a single dragover, and the drop would
+    /// land on whatever was under the pointer when the page last looked.
+    pub async fn drag_in(&self, frame: Option<&str>, selector: &str, target: &DragTarget, modifiers: u32) -> Result<(f64, f64)> {
+        let onto = async {
+            match target {
+                DragTarget::Element(target) => self.point_in(frame, target).await,
+                DragTarget::Offset(..) => Ok(None),
+            }
+        };
+
+        // A dragstart from before this drag mustn't be taken for one it begins.
+        let (from, onto, _) = tokio::try_join!(self.point_in(frame, selector), onto, self.run_in(frame, "dragStarted", json!([]), true))?;
+
+        let from = from.with_context(|| format!("{selector} can't be dragged"))?;
+        let to = match target {
+            DragTarget::Element(target) => onto.with_context(|| format!("{target} can't be dragged onto"))?,
+            DragTarget::Offset(x, y) => (from.0 + x, from.1 + y),
+        };
+
+        tokio::try_join!(
+            self.send("Input.dispatchMouseEvent", json!({ "type": "mouseMoved", "x": from.0, "y": from.1, "modifiers": modifiers })),
+            self.send("Input.dispatchMouseEvent", mouse_drag("mousePressed", from, modifiers)),
+        )?;
+
+        // Only something draggable once it's pressed (SortableJS makes its items so on mousedown)
+        // can begin a native drag. Anything else is dragged with the mouse alone, as ChromeDriver
+        // drags it, so the text it passes over isn't selected and can't be dragged next time.
+        if self.run_in(frame, "draggable", json!([selector]), true).await?.as_bool() != Some(true) {
+            for step in 1..=DRAG_STEPS {
+                self.call("Input.dispatchMouseEvent", mouse_glide(along(from, to, step), modifiers)).await?;
+            }
+
+            return self.let_go(to, modifiers).await.map(|_| to);
+        }
+
+        let mut events = self.connection.events();
+        self.call("Input.setInterceptDrags", json!({ "enabled": true })).await?;
+
+        let dragged = self.carry_drag(frame, &mut events, from, to, modifiers).await;
+
+        if dragged.is_err() {
+            let _ = self.call("Input.setInterceptDrags", json!({ "enabled": false })).await;
+        }
+
+        dragged.map(|_| to)
+    }
+
+    /// Moves a pressed, draggable element to the target in steps and drops it, handing over to
+    /// drag events as soon as the page shows a native drag has begun.
+    async fn carry_drag(
+        &self,
+        frame: Option<&str>,
+        events: &mut broadcast::Receiver<crate::connection::Event>,
+        from: (f64, f64),
+        to: (f64, f64),
+        modifiers: u32,
+    ) -> Result<()> {
+        let mut native: Option<Value> = None;
+        let mut watching = true;
+
+        for step in 1..=DRAG_STEPS {
+            let point = along(from, to, step);
+
+            if let Some(data) = &native {
+                self.call("Input.dispatchDragEvent", drag_event("dragOver", point, data, modifiers)).await?;
+                continue;
+            }
+
+            self.call("Input.dispatchMouseEvent", mouse_drag("mouseMoved", point, modifiers)).await?;
+
+            if !watching {
+                continue;
+            }
+
+            if self.run_in(frame, "dragStarted", json!([]), true).await?.as_bool() == Some(true) {
+                let data = self.intercepted_drag(events).await?;
+
+                // Chrome only handed the drag over, so it enters wherever the move that began it got to.
+                tokio::try_join!(
+                    self.send("Input.setInterceptDrags", json!({ "enabled": false })),
+                    self.send("Input.dispatchDragEvent", drag_event("dragEnter", point, &data, modifiers)),
+                )?;
+
+                native = Some(data);
+            } else {
+                watching = (point.0 - from.0).hypot(point.1 - from.1) < DRAG_THRESHOLD;
+            }
+        }
+
+        // The page cancelled the drag, so it's finished with the mouse.
+        let Some(data) = native else {
+            self.call("Input.setInterceptDrags", json!({ "enabled": false })).await?;
+
+            return self.let_go(to, modifiers).await;
+        };
+
+        self.hold().await?;
+
+        // A browser keeps sending dragover while the pointer rests on a target. The first lets the
+        // page react to where the drag is, which may move what's under the pointer; the next lets
+        // whatever is there now accept the drop.
+        for kind in ["dragOver", "dragOver", "drop"] {
+            self.call("Input.dispatchDragEvent", drag_event(kind, to, &data, modifiers)).await?;
+        }
+
+        Ok(())
+    }
+
+    /// Holds a mouse drag over its target, then lets go of the button.
+    async fn let_go(&self, to: (f64, f64), modifiers: u32) -> Result<()> {
+        self.hold().await?;
+        self.call("Input.dispatchMouseEvent", mouse_drag("mouseReleased", to, modifiers)).await?;
+
+        Ok(())
+    }
+
+    /// Rests over a drag's target before letting go, as a hand does.
+    async fn hold(&self) -> Result<()> {
+        self.evaluate(&format!("new Promise((resolve) => setTimeout(resolve, {DRAG_HOLD_MS}))")).await.map(|_| ())
+    }
+
+    /// The data of the native drag Chrome just intercepted, which the drag events carry from here.
+    async fn intercepted_drag(&self, events: &mut broadcast::Receiver<crate::connection::Event>) -> Result<Value> {
+        let intercepted = async {
+            loop {
+                match events.recv().await {
+                    Ok(event) if event.method == "Input.dragIntercepted" && event.session_id.as_deref() == Some(&*self.session_id) => {
+                        return Ok(event.params["data"].clone());
+                    }
+                    Ok(_) | Err(broadcast::error::RecvError::Lagged(_)) => continue,
+                    Err(broadcast::error::RecvError::Closed) => bail!("connection closed"),
+                }
+            }
+        };
+
+        timeout(self.timeout(), intercepted).await.context("timed out waiting for Chrome to hand over the drag")?
     }
 
     /// Where a child frame's viewport sits in the page's, scrolling its iframe into view first.
@@ -733,6 +894,35 @@ impl Page {
     fn timeout(&self) -> Duration {
         Duration::from_millis(self.timeout_ms)
     }
+}
+
+/// The point a drag has reached after the given step of its way.
+fn along(from: (f64, f64), to: (f64, f64), step: u32) -> (f64, f64) {
+    let progress = f64::from(step) / f64::from(DRAG_STEPS);
+
+    (from.0 + (to.0 - from.0) * progress, from.1 + (to.1 - from.1) * progress)
+}
+
+/// A mouse event of a drag: the left button pressed, held down or released.
+fn mouse_drag(kind: &str, (x, y): (f64, f64), modifiers: u32) -> Value {
+    let (buttons, click_count) = match kind {
+        "mouseMoved" => (1, 0),
+        "mouseReleased" => (0, 1),
+        _ => (1, 1),
+    };
+
+    json!({ "type": kind, "x": x, "y": y, "button": "left", "buttons": buttons, "clickCount": click_count, "modifiers": modifiers })
+}
+
+/// A move with the button held but no button named, as ChromeDriver sends it. Chrome then selects
+/// no text and starts no native drag, so the page sees only the mouse.
+fn mouse_glide((x, y): (f64, f64), modifiers: u32) -> Value {
+    json!({ "type": "mouseMoved", "x": x, "y": y, "button": "none", "buttons": 1, "modifiers": modifiers })
+}
+
+/// A drag event carrying the intercepted drag's data.
+fn drag_event(kind: &str, (x, y): (f64, f64), data: &Value, modifiers: u32) -> Value {
+    json!({ "type": kind, "x": x, "y": y, "data": data, "modifiers": modifiers })
 }
 
 /// Follows main-frame navigations so commands know when a page has finished loading.

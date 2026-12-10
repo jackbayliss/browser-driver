@@ -35,6 +35,12 @@
         return nativeSend.apply(this, args);
     };
 
+    // The last dragstart, caught before the page's own listeners, so the driver can tell when its
+    // mouse input began a native drag the page didn't cancel, and carry it on with drag events.
+    let dragStart = null;
+
+    addEventListener('dragstart', (event) => dragStart = event, true);
+
     // Timers a page sets to finish a change it's making, like Bootstrap's fallback for a transition
     // of 0s. Checks let them run first, so they never act on a change that's only half done.
     const SHORT_TIMER_MS = 20;
@@ -433,6 +439,36 @@
             const { x, y } = await until(() => clickablePoint($(selector), local), timeout, () => `${selector} is not clickable`);
 
             return { x, y };
+        },
+
+        // Whether a press on the element could begin a native drag: what's under its middle, or an
+        // ancestor, is draggable, as images, links and draggable="true" elements are.
+        draggable(selector) {
+            const el = $(selector);
+
+            if (!el) {
+                return false;
+            }
+
+            const rect = el.getBoundingClientRect();
+            const hit = el.ownerDocument.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2) ?? el;
+
+            for (let node = hit; node instanceof Element; node = node.parentElement) {
+                if (node.draggable) {
+                    return true;
+                }
+            }
+
+            return false;
+        },
+
+        // Whether a native drag began since the last time this was asked: a dragstart the page
+        // didn't cancel. A drag that's still in the pointer's hands checks after each move.
+        dragStarted() {
+            const started = dragStart !== null && !dragStart.defaultPrevented;
+            dragStart = null;
+
+            return started;
         },
 
         // Finds elements the way WebDriver's locator strategies do, optionally inside another

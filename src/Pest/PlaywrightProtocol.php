@@ -33,17 +33,6 @@ use PHPUnit\Framework\ExpectationFailedException;
 final class PlaywrightProtocol
 {
     /**
-     * How long to hold a dragged element over its target before letting go. SortableJS's fallback
-     * mode checks what's under the pointer on a 50ms interval, so a release any sooner is missed.
-     */
-    private const int DRAG_HOLD_MS = 120;
-
-    /**
-     * Mouse moves in a drag, so drag handlers see the pointer travel rather than jump.
-     */
-    private const int DRAG_STEPS = 5;
-
-    /**
      * Modifier keys as CDP counts them in its input events.
      */
     private const array MODIFIERS = ['Alt' => 1, 'Control' => 2, 'Meta' => 4, 'Shift' => 8];
@@ -471,7 +460,7 @@ final class PlaywrightProtocol
 
                 return [$this->result([])];
             case 'dragAndDrop':
-                $this->drag($page, $this->selector($params['source'], $params['strict'] ?? false), $this->selector($params['target'], $params['strict'] ?? false));
+                $page->drag($this->selector($params['source'], $params['strict'] ?? false), $this->selector($params['target'], $params['strict'] ?? false));
 
                 return [$this->result([])];
             case 'setInputFiles':
@@ -830,29 +819,6 @@ final class PlaywrightProtocol
     }
 
     /**
-     * Drag one element onto another with real mouse events: press, travel, hold, release.
-     */
-    private function drag(Page $page, string $source, string $target): void
-    {
-        $from = $this->pointOf($page, $source);
-        $to = $this->pointOf($page, $target);
-
-        $this->mouseTo($page, $from);
-        $this->mouse($page, 'mousePressed', $from, buttons: 1);
-
-        foreach (range(1, self::DRAG_STEPS) as $step) {
-            $this->mouse($page, 'mouseMoved', [
-                $from[0] + ($to[0] - $from[0]) * $step / self::DRAG_STEPS,
-                $from[1] + ($to[1] - $from[1]) * $step / self::DRAG_STEPS,
-            ], buttons: 1);
-        }
-
-        $page->evaluate(sprintf('new Promise((resolve) => setTimeout(resolve, %d))', self::DRAG_HOLD_MS));
-
-        $this->mouse($page, 'mouseReleased', $to);
-    }
-
-    /**
      * The point to click in the element, once it can be clicked.
      *
      * @return array{0: float, 1: float}
@@ -866,19 +832,7 @@ final class PlaywrightProtocol
 
     private function mouseTo(Page $page, array $point): void
     {
-        $this->mouse($page, 'mouseMoved', $point);
-    }
-
-    private function mouse(Page $page, string $type, array $point, int $buttons = 0): void
-    {
-        $page->cdp('Input.dispatchMouseEvent', [
-            'type' => $type,
-            'x' => $point[0],
-            'y' => $point[1],
-            'button' => $type === 'mouseMoved' && $buttons === 0 ? 'none' : 'left',
-            'buttons' => $buttons,
-            'clickCount' => $type === 'mouseMoved' ? 0 : 1,
-        ]);
+        $page->cdp('Input.dispatchMouseEvent', ['type' => 'mouseMoved', 'x' => $point[0], 'y' => $point[1]]);
     }
 
     /**

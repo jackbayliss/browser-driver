@@ -192,6 +192,7 @@ BROWSER_DRIVER_HEADED=1 vendor/bin/pest --filter="signs in"
 | Test frameworks | Laravel Dusk; Pest's browser plugin 4.x and 5.x |
 | Browsers | Google Chrome and Chromium. A Pest test that asks for Firefox or Safari runs in Chrome. |
 | Systems | Linux (x64, arm64), macOS (Intel, Apple silicon), Windows (x64) |
+| Drag and drop | Native HTML5 drag and drop works, in Dusk too: `draggable` elements, and SortableJS without `forceFallback`. ChromeDriver can only drag with the mouse. |
 | Not supported | Pest's `--trace` runs, but no Playwright trace file is saved. |
 
 Every change is tested against Pest's own browser test suite, and against brand-new Laravel apps with Dusk and with Pest on Linux, macOS and Windows. A nightly run catches new releases of Pest, Dusk, Laravel and Chrome.

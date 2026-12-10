@@ -13,7 +13,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::{Context as _, Result, bail};
-use driver_core::{Browser, ClickOptions, LaunchOptions, Page, Step};
+use driver_core::{Browser, ClickOptions, DragTarget, LaunchOptions, Page, Step};
 use serde_json::{Map, Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{TcpListener, TcpStream};
@@ -164,6 +164,21 @@ async fn handle(browser: &Browser, pages: &mut HashMap<String, Page>, next_page:
             Some((x, y)) => json!({ "x": x, "y": y }),
             None => Value::Null,
         },
+        "drag" => {
+            let target = match (request.get("target").and_then(Value::as_str), request.get("offset").and_then(Value::as_array)) {
+                (Some(target), _) => DragTarget::Element(target.to_owned()),
+                (None, Some(offset)) => DragTarget::Offset(
+                    offset.first().and_then(Value::as_f64).unwrap_or_default(),
+                    offset.get(1).and_then(Value::as_f64).unwrap_or_default(),
+                ),
+                _ => bail!("drag needs \"target\" or \"offset\""),
+            };
+
+            let modifiers = request.get("modifiers").and_then(Value::as_u64).unwrap_or_default() as u32;
+            let (x, y) = page.drag_in(frame, string("selector")?, &target, modifiers).await?;
+
+            json!({ "x": x, "y": y })
+        }
         "fill" => page.fill_in(frame, string("selector")?, string("text")?).await.map(|_| Value::Null)?,
         "keys" => {
             let keys: Vec<driver_core::Keys> = serde_json::from_value(request.get("keys").cloned().unwrap_or_default())?;

@@ -431,20 +431,12 @@ class Browser extends DuskBrowser
 
     public function drag($from, $to)
     {
-        $this->mouseTo($from)->mouseButton('mousePressed');
-
-        [$x, $y] = $this->pointOf($to);
-
-        return $this->glide($x, $y)->mouseButton('mouseReleased');
+        return $this->dragTo($from, $this->format($to));
     }
 
     public function dragOffset($selector, $x = 0, $y = 0)
     {
-        $this->mouseTo($selector)->mouseButton('mousePressed');
-
-        [$fromX, $fromY] = $this->driver->mouse;
-
-        return $this->glide($fromX + $x, $fromY + $y)->mouseButton('mouseReleased');
+        return $this->dragTo($selector, [$x, $y]);
     }
 
     public function resize($width, $height)
@@ -515,18 +507,14 @@ class Browser extends DuskBrowser
     }
 
     /**
-     * Move the mouse in steps, as a hand would, so drag handlers see it travel.
+     * Drag the element onto a selector or by an [x, y] offset. The daemon makes the whole drag,
+     * so a native HTML5 drag works too, which ChromeDriver has never managed.
      */
-    protected function glide(float $x, float $y, int $steps = 5): static
+    protected function dragTo(string $selector, string|array $target): static
     {
-        [$fromX, $fromY] = $this->driver->mouse;
+        $point = $this->driverPage->drag($this->format($selector), $target, $this->driver->modifiers);
 
-        foreach (range(1, $steps) as $step) {
-            $this->mouseEvent('mouseMoved', $fromX + ($x - $fromX) * $step / $steps, $fromY + ($y - $fromY) * $step / $steps, buttons: 1);
-        }
-
-        // Sortable's fallback mode checks drag-over on a 50ms interval, so hold before releasing.
-        $this->driverPage->evaluate('new Promise((resolve) => setTimeout(resolve, 120))');
+        $this->driver->mouse = [$point['x'], $point['y']];
 
         return $this;
     }

@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.2.0
+
+- Native HTML5 drag and drop: `draggable` elements, and SortableJS without `forceFallback`, drag and drop in Dusk's `drag()` and `dragOffset()` and Pest's `drag()`. The drag is handed over from Chrome and carried on with drag events, as Playwright does, so no step is merged away. ChromeDriver can't do this, so Dusk apps no longer need `forceFallback` to be tested
+- The daemon has a `drag` command, so the client needs driverd v0.2.0
+
 ## v0.1.1
 
 The first working release: v0.1.0 was published without its binaries, so it can't install. Use v0.1.1 or later.

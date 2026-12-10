@@ -98,6 +98,23 @@ class Page
     }
 
     /**
+     * Drag the element onto another, or by an offset given as [x, y], with trusted input. Native
+     * HTML5 drags are carried through with drag events, so draggable elements drop as they would
+     * by hand. Returns the point the pointer ends up at.
+     *
+     * @param  string|array{0: float, 1: float}  $target
+     * @return array{x: float, y: float}
+     */
+    public function drag(string $selector, string|array $target, int $modifiers = 0): array
+    {
+        return $this->send('drag', [
+            'selector' => $selector,
+            is_string($target) ? 'target' : 'offset' => $target,
+            'modifiers' => $modifiers,
+        ]);
+    }
+
+    /**
      * Put files in the file input, as if they were chosen in the file picker.
      *
      * @param  list<string>  $files

@@ -1,0 +1,114 @@
+<!doctype html>
+<html>
+<head>
+    <title>Drag</title>
+    <style>
+        body { font-family: sans-serif; }
+        li { height: 40px; line-height: 40px; list-style: none; border: 1px solid #ccc; user-select: none; }
+        #card { width: 80px; height: 80px; background: tomato; }
+        #bin { width: 200px; height: 120px; margin-top: 40px; background: steelblue; }
+        .lists { display: flex; gap: 40px; }
+        .lists ul { width: 160px; padding: 0; }
+    </style>
+</head>
+<body>
+    <!-- A native HTML5 drag: draggable, with the data carried in dataTransfer. -->
+    <div id="card" draggable="true">Card</div>
+    <div id="bin">Bin</div>
+    <p id="dropped">nothing</p>
+
+    <div class="lists">
+        <!-- Reordered natively on dragover, as SortableJS does out of fallback mode. -->
+        <ul id="native">
+            <li draggable="true" data-id="1">One</li>
+            <li draggable="true" data-id="2">Two</li>
+            <li draggable="true" data-id="3">Three</li>
+            <li draggable="true" data-id="4">Four</li>
+        </ul>
+
+        <!-- Reordered with plain mouse events, as SortableJS does in fallback mode. -->
+        <ul id="mouse">
+            <li data-id="1">One</li>
+            <li data-id="2">Two</li>
+            <li data-id="3">Three</li>
+            <li data-id="4">Four</li>
+        </ul>
+    </div>
+
+    <!-- A plain box dragged with the mouse, as Dusk's own tests do, again and again. -->
+    <div id="box" style="width: 40px; height: 40px; background: #cde">Drag</div>
+    <p id="box-log">none</p>
+
+    <!-- Draggable, but its page cancels every native drag and follows the mouse instead. -->
+    <div id="stubborn" draggable="true" style="width: 40px; height: 40px; background: #dce">Mine</div>
+
+    <p id="order">1,2,3,4</p>
+    <p id="mouse-order">1,2,3,4</p>
+
+    <script>
+        const order = (list) => [...list.children].map((li) => li.dataset.id).join(',');
+
+        card.addEventListener('dragstart', (event) => event.dataTransfer.setData('text/plain', 'card'));
+        bin.addEventListener('dragover', (event) => event.preventDefault());
+        bin.addEventListener('drop', (event) => {
+            event.preventDefault();
+            dropped.textContent = `dropped ${event.dataTransfer.getData('text/plain')}`;
+        });
+
+        // Like SortableJS, the list ignores dragovers for 30ms after it moves an item.
+        let dragging = null;
+        let quietUntil = 0;
+
+        native.addEventListener('dragstart', (event) => {
+            dragging = event.target;
+            event.dataTransfer.setData('text/plain', dragging.dataset.id);
+        });
+
+        native.addEventListener('dragover', (event) => {
+            event.preventDefault();
+            const over = event.target.closest('li');
+
+            if (over && over !== dragging && performance.now() >= quietUntil) {
+                const after = [...native.children].indexOf(dragging) < [...native.children].indexOf(over);
+                native.insertBefore(dragging, after ? over.nextSibling : over);
+                quietUntil = performance.now() + 30;
+            }
+        });
+
+        native.addEventListener('drop', (event) => {
+            event.preventDefault();
+            document.getElementById('order').textContent = order(native);
+        });
+
+        let pressed = null;
+
+        box.addEventListener('mousedown', (event) => pressed = [event.clientX, event.clientY]);
+        stubborn.addEventListener('mousedown', (event) => pressed = [event.clientX, event.clientY]);
+        stubborn.addEventListener('dragstart', (event) => event.preventDefault());
+        document.addEventListener('mouseup', (event) => {
+            if (pressed) {
+                document.getElementById('box-log').textContent = `${Math.round(event.clientX - pressed[0])},${Math.round(event.clientY - pressed[1])}`;
+                pressed = null;
+            }
+        });
+
+        let held = null;
+
+        mouse.addEventListener('mousedown', (event) => held = event.target.closest('li'));
+        document.addEventListener('mousemove', (event) => {
+            const over = held && document.elementFromPoint(event.clientX, event.clientY)?.closest('#mouse li');
+
+            if (over && over !== held) {
+                const after = [...mouse.children].indexOf(held) < [...mouse.children].indexOf(over);
+                mouse.insertBefore(held, after ? over.nextSibling : over);
+            }
+        });
+        document.addEventListener('mouseup', () => {
+            if (held) {
+                document.getElementById('mouse-order').textContent = order(mouse);
+                held = null;
+            }
+        });
+    </script>
+</body>
+</html>
