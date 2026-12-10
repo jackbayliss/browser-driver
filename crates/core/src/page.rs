@@ -316,7 +316,9 @@ impl Page {
 
         let from = self.point_in(frame, selector).await?.with_context(|| format!("{selector} can't be dragged"))?;
         let to = match target {
-            DragTarget::Element(target) => self.point_in(frame, target).await?.with_context(|| format!("{target} can't be dragged onto"))?,
+            DragTarget::Element(target) => {
+                self.point_in(frame, target).await?.with_context(|| format!("{target} can't be dragged onto"))?
+            }
             DragTarget::Offset(x, y) => (from.0 + x, from.1 + y),
         };
 
