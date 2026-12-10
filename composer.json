@@ -1,6 +1,6 @@
 {
     "name": "jackbayliss/browser-driver",
-    "description": "Run Laravel Dusk and Pest browser tests up to twice as fast: a drop-in replacement for ChromeDriver and Playwright, driving Chrome directly over CDP.",
+    "description": "A fast Chrome driver for PHP, over the Chrome DevTools Protocol. Use it directly, or run your Laravel Dusk and Pest browser tests on it up to 2× faster, unchanged. No ChromeDriver, Node or Playwright.",
     "keywords": [
         "laravel",
         "dusk",
@@ -20,7 +20,11 @@
         "drag and drop",
         "chromedriver alternative",
         "playwright alternative",
-        "devtools protocol"
+        "devtools protocol",
+        "php",
+        "browser automation",
+        "web scraping",
+        "screenshots"
     ],
     "homepage": "https://github.com/jackbayliss/browser-driver",
     "license": "MIT",

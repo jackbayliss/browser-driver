@@ -10,16 +10,17 @@
     <a href="LICENSE.md"><img src="https://img.shields.io/packagist/l/jackbayliss/browser-driver" alt="License"></a>
 </p>
 
-# Browser Driver: faster Laravel Dusk and Pest browser tests
+# Browser Driver: a fast Chrome driver for PHP, Laravel Dusk and Pest
 
-Run your **Laravel Dusk** and **Pest browser tests** up to twice as fast, without changing a single test.
+Drive Chrome from PHP, and run your **Laravel Dusk** and **Pest browser tests** on it up to twice as fast, without changing a single test.
 
-Browser Driver is a drop-in replacement for ChromeDriver and WebDriver in Dusk, and for Playwright in Pest's browser plugin. A small Rust daemon drives Chrome directly over the Chrome DevTools Protocol (CDP), so there's no Selenium, Node.js or Playwright in between. Your tests keep the API they already use: Dusk's `Browser`, or Pest's `visit()`.
+Browser Driver is a small Rust daemon that drives Chrome directly over the Chrome DevTools Protocol (CDP), with a PHP client you can use anywhere: scripts, scrapers, screenshots, your own test tools. Dusk and Pest are supported natively: it's a drop-in replacement for ChromeDriver in Dusk and for Playwright in Pest's browser plugin, so your tests keep the API they already use, Dusk's `Browser` or Pest's `visit()`.
 
 - **Up to 2× faster** end-to-end tests on Linux, macOS and Windows
-- **Nothing extra to install:** no ChromeDriver, no `npm install playwright`, only the Chrome you already have
+- **Nothing extra to install:** no ChromeDriver, no Selenium, no Node or Playwright, only the Chrome you already have
+- **Use it from any PHP code,** or switch Dusk and Pest onto it with one line
 - **Real drag and drop:** native HTML5 drags and SortableJS work in Dusk, which ChromeDriver can't do
-- **One line to switch on, one env var to switch back**
+- **One env var to switch back** to ChromeDriver or Playwright
 
 | Suite | Before | With Browser Driver |
 | --- | --- | --- |
@@ -29,6 +30,7 @@ Browser Driver is a drop-in replacement for ChromeDriver and WebDriver in Dusk, 
 
 - [Getting started with Pest](#getting-started-with-pest)
 - [Getting started with Dusk](#getting-started-with-dusk)
+- [Using it from PHP](#using-it-from-php)
 - [GitHub Actions](#github-actions)
 - [Configuration](#configuration)
 - [Troubleshooting](#troubleshooting)
@@ -104,6 +106,52 @@ php artisan dusk
 ```
 
 You no longer need ChromeDriver, nor `php artisan dusk:chrome-driver`. The trait skips starting it, and the `driver()` method in your `DuskTestCase` is no longer used.
+
+## Using it from PHP
+
+Browser Driver isn't only for tests. Install it in any PHP 8.3+ project:
+
+```bash
+composer require jackbayliss/browser-driver
+```
+
+Then open a page and drive it:
+
+```php
+use BrowserDriver\Driver;
+
+$page = Driver::instance()->newPage();
+
+$page->goto('https://laravel.com')
+    ->click('a[href="/docs"]')
+    ->expectVisible('h1')
+    ->screenshot('docs.png');
+
+echo $page->url();
+
+$page->release();
+```
+
+The driver downloads its daemon on first use and starts Chrome for you. Each page is isolated, with its own cookies and storage, and a released page is wiped and kept warm, so the next `newPage()` is almost instant. Selectors are CSS selectors.
+
+| Method | What it does |
+| --- | --- |
+| `goto($url)`, `back()`, `forward()` | Navigate, and wait for the page to load. |
+| `click($selector, $options)` | Click with real, trusted mouse events once the element is visible, enabled, still and uncovered. A click that navigates waits for the new page. Options: `button`, `clickCount`, `modifiers`. |
+| `fill($selector, $text)` | Replace a field's contents with trusted typing. |
+| `keys($selector, $keys)` | Type text, named keys and chords, as Dusk's `keys()` takes them: `['abc', ['{shift}', 'de'], '{enter}']`. |
+| `drag($selector, $target)` | Drag onto another element, or by an `[x, y]` offset. Native HTML5 drags included. |
+| `attach($selector, $files)` | Choose files in a file input. |
+| `expectText()`, `expectContains()`, `expectCount()`, `expectVisible()`, `expectGone()` | Wait, inside the page, until the condition holds. Throws `DriverException` after the page's timeout. |
+| `batch(fn (Batch $batch) => ...)` | Run a chain of clicks, fills and expectations inside the page in one round trip. Its events are dispatched by the page, so they aren't trusted. |
+| `evaluate($javascript)` | Run JavaScript in the page and return its value. |
+| `url()`, `cookies()`, `logs()`, `screenshot($path)` | Read the page: its URL, cookies, console messages, or a PNG. |
+| `dialog()`, `handleDialog($accept, $text)` | See and answer an alert, confirm or prompt. |
+| `inFrame($page->contentFrame($selector))` | Work inside an iframe. |
+| `cdp($method, $params)` | Send any Chrome DevTools Protocol command. |
+| `release()` | Hand the page back to the pool. |
+
+`newPage()` takes a timeout in milliseconds for waits and expectations, 5000 by default. `Driver::instance()` takes the same settings as the [environment variables](#configuration), such as `['headed' => true, 'pool' => 4]`.
 
 ## Switching back
 

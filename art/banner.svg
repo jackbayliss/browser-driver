@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1280" height="400" viewBox="0 0 1280 400" role="img" aria-labelledby="title desc">
     <title id="title">Browser Driver</title>
-    <desc id="desc">Run Laravel Dusk and Pest browser tests up to twice as fast, without changing a test.</desc>
+    <desc id="desc">A fast Chrome driver for PHP. Run Laravel Dusk and Pest browser tests on it up to twice as fast, without changing a test.</desc>
     <defs>
         <linearGradient id="bd-glow" x1="0" y1="0" x2="1" y2="1">
             <stop offset="0" stop-color="#ffb347"/>
@@ -37,8 +37,7 @@
 
     <g font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">
         <text x="440" y="190" fill="#f8fafc" font-size="78" font-weight="800" letter-spacing="-2">Browser Driver</text>
-        <text x="442" y="244" fill="#94a3b8" font-size="30">Laravel Dusk and Pest browser tests,
-            <tspan fill="url(#bd-glow)" font-weight="700">up to 2× faster</tspan>.</text>
+        <text x="442" y="244" fill="#94a3b8" font-size="30">Chrome, driven from PHP. <tspan fill="url(#bd-glow)" font-weight="700">Dusk and Pest up to 2× faster.</tspan></text>
         <text x="442" y="290" fill="#64748b" font-size="22">No ChromeDriver · No Node · No Playwright · No changes to your tests</text>
     </g>
 </svg>
