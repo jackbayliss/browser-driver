@@ -1,10 +1,18 @@
 name: Release
 
-# Push a tag like v0.2.0 to build driverd for every platform and attach it to that release. The
-# PHP client downloads the binary that matches its own version, so the two always agree.
-# Without a tag (run by hand, or on a pull request that touches the build), it builds every
-# binary and stops there, so a broken platform shows up before release day.
+# Releases itself: when Tests pass on main with a version no release has yet, this builds driverd
+# for every platform and publishes the release vX.Y.Z, tag and all, with the binaries attached. So
+# releasing is bumping the version in Cargo.toml and Driver::VERSION, and pushing.
+#
+# Pushing a tag like v0.2.0 releases that commit the same way. Without a release to make (run by
+# hand, or on a pull request that touches the build), it builds every binary and stops there, so a
+# broken platform shows up before release day. The PHP client downloads the binary that matches
+# its own version, so the two always agree.
 on:
+  workflow_run:
+    workflows: [Tests]
+    types: [completed]
+    branches: [main]
   push:
     tags: ['v*']
   pull_request:
@@ -14,28 +22,70 @@ on:
 permissions:
   contents: read
 
+# Two green runs of Tests in a row mustn't race to publish the same release.
+concurrency:
+  group: release-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: false
+
 env:
   CARGO_TERM_COLOR: always
 
 jobs:
   version:
-    name: Check the tag matches the version
-    if: startsWith(github.ref, 'refs/tags/')
+    name: Find the release to make
+    # After Tests, only a green run of main's own commits can release.
+    if: >-
+      github.event_name != 'workflow_run' || (
+        github.event.workflow_run.conclusion == 'success' &&
+        github.event.workflow_run.head_repository.full_name == github.repository
+      )
     runs-on: ubuntu-latest
+
+    outputs:
+      tag: ${{ steps.find.outputs.tag }}
+      sha: ${{ steps.find.outputs.sha }}
 
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
 
-      - run: |
+      - id: find
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+          SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
+        run: |
           cargo=$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"/\1/p' Cargo.toml)
           php=$(sed -n "s/.*const VERSION = '\(.*\)';/\1/p" src/Driver.php)
-          echo "tag $GITHUB_REF_NAME, Cargo.toml $cargo, Driver::VERSION $php"
-          [ "$GITHUB_REF_NAME" = "v$cargo" ] && [ "$cargo" = "$php" ]
+          echo "Cargo.toml $cargo, Driver::VERSION $php"
+          [ "$cargo" = "$php" ] || { echo "::error::Cargo.toml and Driver::VERSION disagree"; exit 1; }
+
+          echo "sha=$SHA" >> "$GITHUB_OUTPUT"
+
+          case "$EVENT" in
+            push)
+              [ "$GITHUB_REF_NAME" = "v$cargo" ] || { echo "::error::The tag $GITHUB_REF_NAME isn't v$cargo"; exit 1; }
+              echo "tag=$GITHUB_REF_NAME" >> "$GITHUB_OUTPUT"
+              ;;
+            workflow_run)
+              if [ "$(gh release view "v$cargo" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft 2> /dev/null)" = false ]; then
+                echo "v$cargo is already released, so there's nothing to do."
+              else
+                echo "Releasing v$cargo."
+                echo "tag=v$cargo" >> "$GITHUB_OUTPUT"
+              fi
+              ;;
+          esac
 
   build:
     name: driverd-${{ matrix.name }}
     needs: version
-    if: ${{ !cancelled() && needs.version.result != 'failure' }}
+    # After Tests, only when there's a release to make: every other green run of main would
+    # otherwise build all five binaries for nothing.
+    if: >-
+      !cancelled() && needs.version.result == 'success' &&
+      (github.event_name != 'workflow_run' || needs.version.outputs.tag != '')
     runs-on: ${{ matrix.os }}
 
     strategy:
@@ -51,6 +101,8 @@ jobs:
 
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.version.outputs.sha }}
 
       - uses: dtolnay/rust-toolchain@stable
         with:
@@ -78,8 +130,8 @@ jobs:
           path: dist/*
 
   release:
-    needs: build
-    if: startsWith(github.ref, 'refs/tags/')
+    needs: [version, build]
+    if: needs.version.outputs.tag != ''
     runs-on: ubuntu-latest
 
     permissions:
@@ -97,6 +149,8 @@ jobs:
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.version.outputs.tag }}
+          SHA: ${{ needs.version.outputs.sha }}
         run: |
           cd dist
           sha256sum driverd-* > checksums.txt
@@ -104,18 +158,29 @@ jobs:
 
           # Releases are immutable once published, so a release must be a draft until the binaries are
           # attached. One published by hand, before this workflow ran, can never get them.
-          if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
-            echo "::error::$GITHUB_REF_NAME was already released, without its binaries. Releases are made by pushing the tag, never in GitHub's UI. Bump the version and tag again."
-            exit 1
-          fi
+          case "$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft 2> /dev/null)" in
+            false)
+              echo "::error::$TAG was already released, without its binaries. Releases are made by this workflow, never in GitHub's UI. Bump the version and push again."
+              exit 1
+              ;;
+            true)
+              # A draft left by a run that failed part way: start it again.
+              gh release delete "$TAG" --repo "$GITHUB_REPOSITORY" --yes
+              ;;
+          esac
 
-          gh release create "$GITHUB_REF_NAME" driverd-* checksums.txt --repo "$GITHUB_REPOSITORY" \
-            --draft --verify-tag --title "$GITHUB_REF_NAME" --generate-notes
-          gh release edit "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft=false --latest
+          # The tag is made at the tested commit when the draft is published, if it isn't there yet.
+          gh release create "$TAG" driverd-* checksums.txt --repo "$GITHUB_REPOSITORY" \
+            --draft --target "$SHA" --title "$TAG" --generate-notes
+          gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false --latest
 
       # `uses: jackbayliss/browser-driver@v0` follows the newest release of its major version.
       - name: Move the major version tag
+        env:
+          TAG: ${{ needs.version.outputs.tag }}
+          SHA: ${{ needs.version.outputs.sha }}
         run: |
-          major="${GITHUB_REF_NAME%%.*}"
-          git tag -f "$major" "$GITHUB_SHA"
+          major="${TAG%%.*}"
+          git fetch --no-tags origin "$SHA"
+          git tag -f "$major" "$SHA"
           git push -f origin "refs/tags/$major"
