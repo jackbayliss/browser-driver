@@ -14,7 +14,7 @@ on:
     types: [completed]
     branches: [main]
   push:
-    tags: ['v*']
+    tags: ['v*.*.*']
   pull_request:
     paths: ['Cargo.toml', 'Cargo.lock', 'crates/**', 'runtime/**', '.github/workflows/release.yml']
   workflow_dispatch:
