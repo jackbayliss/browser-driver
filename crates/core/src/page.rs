@@ -303,19 +303,20 @@ impl Page {
     /// does. Mouse moves sent together would be merged into a single dragover, and the drop would
     /// land on whatever was under the pointer when the page last looked.
     pub async fn drag_in(&self, frame: Option<&str>, selector: &str, target: &DragTarget, modifiers: u32) -> Result<(f64, f64)> {
-        let onto = async {
-            match target {
-                DragTarget::Element(target) => self.point_in(frame, target).await,
-                DragTarget::Offset(..) => Ok(None),
-            }
-        };
-
         // A dragstart from before this drag mustn't be taken for one it begins.
-        let (from, onto, _) = tokio::try_join!(self.point_in(frame, selector), onto, self.run_in(frame, "dragStarted", json!([]), true))?;
+        self.run_in(frame, "dragStarted", json!([]), true).await?;
 
-        let from = from.with_context(|| format!("{selector} can't be dragged"))?;
+        // Finding a point scrolls its element on screen, moving everything else, so the points are
+        // found one at a time: the target first, so the source is found where it ends up, then the
+        // target again where the source left it. Found together, a target below the fold would
+        // scroll the source away and the press would land on whatever moved under it.
+        if let DragTarget::Element(target) = target {
+            self.point_in(frame, target).await?;
+        }
+
+        let from = self.point_in(frame, selector).await?.with_context(|| format!("{selector} can't be dragged"))?;
         let to = match target {
-            DragTarget::Element(target) => onto.with_context(|| format!("{target} can't be dragged onto"))?,
+            DragTarget::Element(target) => self.point_in(frame, target).await?.with_context(|| format!("{target} can't be dragged onto"))?,
             DragTarget::Offset(x, y) => (from.0 + x, from.1 + y),
         };
 

@@ -38,6 +38,16 @@ it('still drags with the mouse when the page makes no native drag', function () 
     expect($page->run('read', ['#mouse-order']))->toBe('2,3,4,1');
 });
 
+it('drags onto a target below the fold', function () {
+    $page = page()->goto(fixtureUrl('drag.html'));
+
+    // Only the first item is on screen, so finding the last scrolls the first from under the pointer.
+    $page->evaluate("document.getElementById('mouse').style.marginTop = 'calc(100vh - ' + document.getElementById('mouse').offsetTop + 'px - 2.5em)'; scrollTo(0, 0); true");
+    $page->drag('#mouse li:nth-child(1)', '#mouse li:nth-child(4)');
+
+    expect($page->run('read', ['#mouse-order']))->toBe('2,3,4,1');
+});
+
 it('drags a plain element with the mouse again and again', function () {
     $page = page()->goto(fixtureUrl('drag.html'));
 
