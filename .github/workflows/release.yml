@@ -186,14 +186,3 @@ jobs:
           gh release create "$TAG" driverd-* checksums.txt --repo "$GITHUB_REPOSITORY" \
             --draft --verify-tag --title "$TAG" --generate-notes
           gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false --latest
-
-      # `uses: jackbayliss/browser-driver@v0` follows the newest release of its major version.
-      - name: Move the major version tag
-        env:
-          TAG: ${{ needs.version.outputs.tag }}
-          SHA: ${{ needs.version.outputs.sha }}
-        run: |
-          major="${TAG%%.*}"
-          git fetch --no-tags origin "$SHA"
-          git tag -f "$major" "$SHA"
-          git push -f origin "refs/tags/$major"
