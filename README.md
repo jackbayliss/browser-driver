@@ -1,3 +1,15 @@
+<p align="center">
+    <img src="https://raw.githubusercontent.com/jackbayliss/browser-driver/main/art/banner.png" alt="Browser Driver: Laravel Dusk and Pest browser tests, up to 2× faster" width="840">
+</p>
+
+<p align="center">
+    <a href="https://github.com/jackbayliss/browser-driver/actions/workflows/tests.yml"><img src="https://github.com/jackbayliss/browser-driver/actions/workflows/tests.yml/badge.svg" alt="Tests"></a>
+    <a href="https://packagist.org/packages/jackbayliss/browser-driver"><img src="https://img.shields.io/packagist/v/jackbayliss/browser-driver" alt="Latest version"></a>
+    <a href="https://packagist.org/packages/jackbayliss/browser-driver"><img src="https://img.shields.io/packagist/dt/jackbayliss/browser-driver" alt="Total downloads"></a>
+    <a href="https://packagist.org/packages/jackbayliss/browser-driver"><img src="https://img.shields.io/packagist/dependency-v/jackbayliss/browser-driver/php" alt="PHP version"></a>
+    <a href="LICENSE.md"><img src="https://img.shields.io/packagist/l/jackbayliss/browser-driver" alt="License"></a>
+</p>
+
 # Browser Driver: faster Laravel Dusk and Pest browser tests
 
 Run your **Laravel Dusk** and **Pest browser tests** up to twice as fast, without changing a single test.
@@ -6,6 +18,7 @@ Browser Driver is a drop-in replacement for ChromeDriver and WebDriver in Dusk, 
 
 - **Up to 2× faster** end-to-end tests on Linux, macOS and Windows
 - **Nothing extra to install:** no ChromeDriver, no `npm install playwright`, only the Chrome you already have
+- **Real drag and drop:** native HTML5 drags and SortableJS work in Dusk, which ChromeDriver can't do
 - **One line to switch on, one env var to switch back**
 
 | Suite | Before | With Browser Driver |
@@ -20,6 +33,7 @@ Browser Driver is a drop-in replacement for ChromeDriver and WebDriver in Dusk, 
 - [Configuration](#configuration)
 - [Troubleshooting](#troubleshooting)
 - [Compatibility](#compatibility)
+- [FAQ](#faq)
 
 ## Requirements
 
@@ -196,6 +210,36 @@ BROWSER_DRIVER_HEADED=1 vendor/bin/pest --filter="signs in"
 | Not supported | Pest's `--trace` runs, but no Playwright trace file is saved. |
 
 Every change is tested against Pest's own browser test suite, and against brand-new Laravel apps with Dusk and with Pest on Linux, macOS and Windows. A nightly run catches new releases of Pest, Dusk, Laravel and Chrome.
+
+## FAQ
+
+### Do I have to change my tests?
+
+No. Dusk's `Browser` and Pest's `visit()` work exactly as they do upstream. Every change is checked against Pest's own browser test suite, and against a Dusk suite that calls every public Dusk method, run on both the driver and ChromeDriver.
+
+### Can I run Laravel Dusk without ChromeDriver?
+
+Yes. With the `UsesBrowserDriver` trait, Dusk never starts ChromeDriver, so there's no `php artisan dusk:chrome-driver` and no ChromeDriver version to keep in step with Chrome.
+
+### Can I run Pest browser tests without Node.js or Playwright?
+
+Yes. Skip `npm install playwright` and `npx playwright install`: Browser Driver speaks to Chrome itself, so nothing here needs Node.
+
+### Does drag and drop work?
+
+Yes, including native HTML5 drag and drop: `draggable` elements, and SortableJS without `forceFallback`. Dusk's `drag()` and `dragOffset()` and Pest's `drag()` all carry a native drag through to the drop. ChromeDriver can only drag with the mouse, so if your app forces SortableJS into fallback mode for Dusk, it no longer has to.
+
+### Does it work with `pest --parallel`?
+
+Yes. Each worker runs its own driver and Chrome, so workers never share a page.
+
+### Does it work with Firefox or Safari?
+
+No. It drives Google Chrome and Chromium. A Pest test that asks for Firefox or Safari runs in Chrome.
+
+### Why is it faster?
+
+See [How it's so fast](#how-its-so-fast). In short: one hop to Chrome instead of two, waits that run inside the page instead of polling over the wire, and pages that are recycled between tests instead of rebuilt.
 
 ## How it's so fast
 

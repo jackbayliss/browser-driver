@@ -14,7 +14,13 @@
         "playwright",
         "cdp",
         "headless",
-        "testing"
+        "testing",
+        "laravel dusk",
+        "pest browser",
+        "drag and drop",
+        "chromedriver alternative",
+        "playwright alternative",
+        "devtools protocol"
     ],
     "homepage": "https://github.com/jackbayliss/browser-driver",
     "license": "MIT",

@@ -1,0 +1,45 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="640" viewBox="0 0 1280 640" role="img" aria-labelledby="title desc">
+    <title id="title">Browser Driver</title>
+    <desc id="desc">Run Laravel Dusk and Pest browser tests up to twice as fast, without changing a test.</desc>
+    <defs>
+        <linearGradient id="bd-glow" x1="0" y1="0" x2="1" y2="1">
+            <stop offset="0" stop-color="#ffb347"/>
+            <stop offset="1" stop-color="#ff5f3c"/>
+        </linearGradient>
+        <linearGradient id="bd-fade" gradientUnits="userSpaceOnUse" x1="30" y1="0" x2="196" y2="0">
+            <stop offset="0" stop-color="#ff7a45" stop-opacity="0"/>
+            <stop offset="1" stop-color="#ff7a45" stop-opacity=".55"/>
+        </linearGradient>
+        <pattern id="bd-grid" width="40" height="40" patternUnits="userSpaceOnUse">
+            <path d="M40 0H0v40" fill="none" stroke="#1e293b" stroke-width="1"/>
+        </pattern>
+    </defs>
+
+    <rect width="1280" height="640" rx="0" fill="#0b1120"/>
+    <rect width="1280" height="640" rx="0" fill="url(#bd-grid)"/>
+
+    <!-- Speed lines trailing the mark. -->
+    <g transform="translate(0 70)" stroke="url(#bd-fade)" stroke-width="6" stroke-linecap="round">
+        <path d="M70 168h120"/>
+        <path d="M40 200h150"/>
+        <path d="M90 232h100"/>
+    </g>
+
+    <!-- The mark. -->
+    <g transform="translate(200 174) scale(1.5)">
+        <rect width="128" height="128" rx="28" fill="#0f172a" stroke="#1e293b" stroke-width="2"/>
+        <rect x="18" y="26" width="92" height="76" rx="12" fill="none" stroke="#334155" stroke-width="6"/>
+        <path d="M18 44h92" stroke="#334155" stroke-width="6"/>
+        <circle cx="30" cy="35" r="3.5" fill="#64748b"/>
+        <circle cx="41" cy="35" r="3.5" fill="#64748b"/>
+        <path d="M42 58l18 15-18 15M66 58l18 15-18 15" fill="none" stroke="url(#bd-glow)" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"/>
+    </g>
+
+    <g transform="translate(0 70)" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">
+        <text x="440" y="190" fill="#f8fafc" font-size="78" font-weight="800" letter-spacing="-2">Browser Driver</text>
+        <text x="442" y="244" fill="#94a3b8" font-size="30">Laravel Dusk and Pest browser tests,
+            <tspan fill="url(#bd-glow)" font-weight="700">up to 2× faster</tspan>.</text>
+        <text x="442" y="290" fill="#64748b" font-size="22">No ChromeDriver · No Node · No Playwright · No changes to your tests</text>
+        <text x="442" y="380" fill="#e2e8f0" font-size="24" font-family="ui-monospace, 'Cascadia Code', Consolas, monospace">composer require --dev jackbayliss/browser-driver</text>
+    </g>
+</svg>

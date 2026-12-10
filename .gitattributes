@@ -2,6 +2,7 @@
 
 # Kept out of the Composer download: Composer fetches driverd prebuilt, so only the PHP package ships.
 /.github export-ignore
+/art export-ignore
 /crates export-ignore
 /runtime export-ignore
 /tests export-ignore
