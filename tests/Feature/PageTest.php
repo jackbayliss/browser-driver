@@ -11,6 +11,16 @@ it('visits a page and reads it', function () {
         ->and($page->run('read', ['#heading']))->toBe('Hello, driver');
 });
 
+it('waits for a slow page as long as the timeout says, even when it changes', function () {
+    $page = page(timeout: 200);
+
+    expect(fn () => $page->goto(fixtureUrl('slow-page')))->toThrow(DriverException::class, 'timed out waiting for');
+
+    $page->timeout = 5000;
+
+    expect($page->goto(fixtureUrl('slow-page'))->run('read', ['#heading']))->toBe('Worth the wait');
+});
+
 it('follows a link it clicks and waits for the new page', function () {
     $page = page()->goto(fixtureUrl('basics.html'))->click('#next');
 
