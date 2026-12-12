@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.2.2
+
+- A window or tab that a test opens is closed when the test ends. One left open kept its page hidden for the next test, where animations never ended and clicks timed out
+- A page that's used again always runs its JavaScript. Chrome could load it before JavaScript was back on, so its buttons did nothing
+- Changing a page's `timeout` after it's opened also changes how long it has to load
+- Chrome has 120 seconds to start rather than 30, for the first start on a cold machine
+- The first check of a page with an `autofocus` element waits for Chrome to focus it
+
 ## v0.2.1
 
 - Dragging onto a target below the fold no longer scrolls the source out from under the pointer, so the drop lands where it should
