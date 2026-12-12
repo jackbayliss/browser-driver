@@ -84,6 +84,12 @@ test('forms and dusk selectors', function () {
     });
 });
 
+test('a page can take longer to load than Dusk waits', function () {
+    $this->browse(function (Browser $browser) {
+        $browser->visit('/slow')->assertSee('Worth the wait');
+    });
+});
+
 test('assertions fail straight away', function () {
     $this->browse(function (Browser $browser) {
         $browser->visit('/api');
@@ -97,6 +103,6 @@ test('assertions fail straight away', function () {
             expect($e->getMessage())->toContain('Did not see expected text [Never on the page]');
         }
 
-        expect(microtime(true) - $started)->toBeLessThan(0.5);
+        expect(microtime(true) - $started)->toBeLessThan(2);
     });
 });

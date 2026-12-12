@@ -43,7 +43,9 @@ test('S6: a long form with validation errors', function () {
             $browser->type("f{$i}", 'x');
         }
 
+        // The form comes back to the same path, so only its errors say that it's the new page.
         $browser->press('Save')
+            ->waitFor('#error-f20')
             ->assertPathIs('/s6')
             ->assertCount('.error', 20)
             ->assertSeeIn('#error-f20', 'at least 3')

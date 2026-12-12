@@ -11,6 +11,11 @@ class Page
     public bool $visited = false;
 
     /**
+     * How many milliseconds a document has to load, or null for the same as everything else.
+     */
+    public ?int $loadTimeout = null;
+
+    /**
      * The child frame element commands run in, by its Chrome frame id, or null for the main frame.
      */
     protected ?string $frame = null;
@@ -327,13 +332,16 @@ class Page
     }
 
     /**
-     * Send a command for this page, in its frame, and return the value. The page's timeout goes with
-     * it, so changing it applies from the next command.
+     * Send a command for this page, in its frame, and return the value. The page's timeouts go with
+     * it, so changing them applies from the next command.
      */
     protected function send(string $command, array $payload = []): mixed
     {
         $target = $this->frame === null ? ['page' => $this->id] : ['page' => $this->id, 'frame' => $this->frame];
 
-        return $this->driver->send($command, $target + $payload + ['timeout' => $this->timeout]);
+        return $this->driver->send($command, $target + $payload + [
+            'timeout' => $this->timeout,
+            'loadTimeout' => $this->loadTimeout,
+        ]);
     }
 }

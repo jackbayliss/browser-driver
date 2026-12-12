@@ -143,6 +143,8 @@ pub struct Page {
     dialog: watch::Receiver<Option<Value>>,
     listener: JoinHandle<()>,
     timeout_ms: u64,
+    /// How long a document has to load, when that's not the same as everything else.
+    load_timeout: Option<Duration>,
     /// The main-world execution context of every frame, by frame id, kept up to date from events.
     contexts: watch::Receiver<HashMap<String, i64>>,
 }
@@ -197,6 +199,7 @@ impl Page {
             dialog,
             listener,
             timeout_ms: 5_000,
+            load_timeout: None,
             contexts,
         })
     }
@@ -204,6 +207,16 @@ impl Page {
     /// How long waits and expectations hold out before failing. Defaults to 5 seconds.
     pub fn set_timeout(&mut self, timeout: Duration) {
         self.timeout_ms = timeout.as_millis() as u64;
+    }
+
+    /// How long a document has to load, or None for as long as any other wait. WebDriver keeps the
+    /// two apart: finding a button should fail soon, but a page is only slow.
+    pub fn set_load_timeout(&mut self, timeout: Option<Duration>) {
+        self.load_timeout = timeout;
+    }
+
+    fn load_timeout(&self) -> Duration {
+        self.load_timeout.unwrap_or_else(|| self.timeout())
     }
 
     pub async fn goto(&self, url: &str) -> Result<()> {
@@ -224,7 +237,7 @@ impl Page {
             bail!("navigating to {url} failed: {error}");
         }
 
-        timeout(self.timeout(), load.wait_for(|state| state.loads > before && !state.loading))
+        timeout(self.load_timeout(), load.wait_for(|state| state.loads > before && !state.loading))
             .await
             .with_context(|| format!("timed out waiting for {url} to load"))??;
 
@@ -493,7 +506,7 @@ impl Page {
 
             let done = |state: &LoadState| (state.loads > before.loads && !state.loading) || state.abandoned > before.abandoned;
 
-            timeout(self.timeout(), load.wait_for(done))
+            timeout(self.load_timeout(), load.wait_for(done))
                 .await
                 .with_context(|| format!("timed out waiting for the page to load after {}", action()))??;
         }
@@ -532,7 +545,7 @@ impl Page {
         self.call("Page.navigateToHistoryEntry", json!({ "entryId": entry["id"] })).await?;
 
         timeout(
-            self.timeout(),
+            self.load_timeout(),
             load.wait_for(|state| (state.loads > before.loads && !state.loading) || state.within_document > before.within_document),
         )
         .await
@@ -898,7 +911,7 @@ impl Page {
     async fn settle(&self) -> Result<()> {
         let mut load = self.load.clone();
 
-        timeout(self.timeout(), load.wait_for(|state| !state.loading)).await.context("timed out waiting for the page to load")??;
+        timeout(self.load_timeout(), load.wait_for(|state| !state.loading)).await.context("timed out waiting for the page to load")??;
 
         Ok(())
     }

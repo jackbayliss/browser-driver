@@ -21,6 +21,14 @@ it('waits for a slow page as long as the timeout says, even when it changes', fu
     expect($page->goto(fixtureUrl('slow-page'))->run('read', ['#heading']))->toBe('Worth the wait');
 });
 
+it('gives a page longer to load than anything on it', function () {
+    $page = page(timeout: 200);
+    $page->loadTimeout = 10_000;
+
+    expect($page->goto(fixtureUrl('slow-page'))->run('read', ['#heading']))->toBe('Worth the wait')
+        ->and(fn () => $page->expectVisible('#nowhere'))->toThrow(DriverException::class, 'Timed out after 200ms');
+});
+
 it('sees what a page focuses by itself, which Chrome does a moment after it loads', function () {
     $page = page();
     $focused = fn () => $page->goto(fixtureUrl('autofocus.html'))
@@ -56,7 +64,10 @@ it('waits for elements to appear rather than polling for them', function () {
 });
 
 it('fails a wait that runs out with what it was waiting for', function () {
-    page(timeout: 200)->goto(fixtureUrl('basics.html'))->expectVisible('#nowhere');
+    $page = page()->goto(fixtureUrl('basics.html'));
+    $page->timeout = 200;
+
+    $page->expectVisible('#nowhere');
 })->throws(DriverException::class, 'Timed out after 200ms: #nowhere is not visible');
 
 it('counts, sees and misses elements', function () {
@@ -88,7 +99,10 @@ it('runs a batch of steps in one round trip', function () {
 });
 
 it('names the step of a batch that failed', function () {
-    page(timeout: 100)->goto(fixtureUrl('basics.html'))->batch(fn (Batch $batch) => $batch
+    $page = page()->goto(fixtureUrl('basics.html'));
+    $page->timeout = 100;
+
+    $page->batch(fn (Batch $batch) => $batch
         ->click('#counter')
         ->expectText('#counter', 'never'));
 })->throws(DriverException::class, 'Step 2 (expect_text #counter)');

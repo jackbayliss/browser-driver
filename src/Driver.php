@@ -247,6 +247,10 @@ class Driver
             "tcp://{$address}", $errorCode, $errorMessage, 5, STREAM_CLIENT_CONNECT,
             stream_context_create(['socket' => ['tcp_nodelay' => true]]),
         ) ?: throw new DriverException("Could not connect to the browser driver at {$address}: {$errorMessage}");
+
+        // Every wait has a limit of its own in the daemon, and PHP gives up after 60 seconds, which
+        // a slow page can outlast. A daemon that dies closes the socket, and that's seen at once.
+        stream_set_timeout($this->socket, 3600);
     }
 
     /**

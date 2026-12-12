@@ -32,7 +32,12 @@ trait UsesBrowserDriver
             return parent::createWebDriver();
         }
 
-        return Driver::instance()->newPage(Browser::$waitSeconds * 1000);
+        $page = Driver::instance()->newPage(Browser::$waitSeconds * 1000);
+
+        // As long as WebDriver gives a page to load, however soon Dusk's own waits run out.
+        $page->loadTimeout = 300_000;
+
+        return $page;
     }
 
     protected function newBrowser($driver)

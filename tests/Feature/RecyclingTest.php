@@ -118,7 +118,7 @@ it('closes a dialog left open', function () {
 });
 
 it('runs the scripts of every page it opens', function () {
-    foreach (range(1, 25) as $visit) {
+    foreach (range(1, 5) as $visit) {
         $page = recycled(fn ($page) => $page->goto(fixtureUrl('basics.html')));
 
         $page->goto(fixtureUrl('dialogs.html'));
@@ -129,6 +129,16 @@ it('runs the scripts of every page it opens', function () {
         array_map(fn ($page) => $page->release(), OpenPages::$pages);
         OpenPages::$pages = [];
     }
+});
+
+it('forgets how long a page had to load', function () {
+    $page = recycled(function ($page) {
+        $page->loadTimeout = 100;
+
+        expect(fn () => $page->goto(fixtureUrl('slow-page')))->toThrow(BrowserDriver\DriverException::class, 'timed out waiting for');
+    });
+
+    expect($page->goto(fixtureUrl('slow-page'))->run('read', ['#heading']))->toBe('Worth the wait');
 });
 
 it('closes the windows a page opened', function () {

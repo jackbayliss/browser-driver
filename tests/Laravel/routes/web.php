@@ -17,5 +17,11 @@ Route::view('/s7', 'scenarios.s7');
 Route::view('/s8', 'scenarios.s8');
 Route::view('/s9', 'scenarios.s9');
 Route::view('/api', 'scenarios.api');
+Route::get('/slow', fn () => '<h1>Worth the wait</h1><img src="/slow/image">');
+Route::get('/slow/image', function () {
+    sleep(6);
+
+    return response()->noContent();
+});
 Route::view('/coverage', 'scenarios.coverage')->name('coverage');
 Route::view('/coverage/{tab}', 'scenarios.coverage')->name('coverage.tab');

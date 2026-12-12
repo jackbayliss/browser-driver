@@ -154,6 +154,9 @@ async fn handle(browser: &Browser, pages: &mut HashMap<String, Page>, next_page:
         page.set_timeout(Duration::from_millis(ms));
     }
 
+    // Set by every command, so a recycled page never keeps the last client's.
+    page.set_load_timeout(request.get("loadTimeout").and_then(Value::as_u64).map(Duration::from_millis));
+
     let page = &*page;
 
     // Commands that act on elements run in the main frame, or in the child frame named by id.
