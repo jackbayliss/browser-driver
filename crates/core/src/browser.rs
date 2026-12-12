@@ -13,6 +13,11 @@ use tokio::time::timeout;
 use crate::Page;
 use crate::connection::Connection;
 
+/// How long Chrome has to start. It's usually well under a second, but the first start on a cold
+/// machine reads all of Chrome from disk, and a busy Windows runner has taken over 30 seconds. One
+/// that can't start exits, which is noticed at once, so only a frozen one waits this long.
+const START_LIMIT: Duration = Duration::from_secs(120);
+
 /// Flags that switch off Chrome work a test never needs.
 const QUIET_FLAGS: &[&str] = &[
     // As Playwright does. The sandbox can't start as root, nor on Ubuntu 23.10+ for any Chrome
@@ -174,7 +179,7 @@ impl Browser {
 
         let mut lines = BufReader::new(child.stderr.take().expect("stderr is piped")).lines();
 
-        let ws_url = timeout(Duration::from_secs(30), async {
+        let ws_url = timeout(START_LIMIT, async {
             let mut said = Vec::new();
 
             while let Some(line) = lines.next_line().await? {
