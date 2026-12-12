@@ -807,6 +807,8 @@ impl Page {
             self.handle_dialog(false, None).await?;
         }
 
+        self.close_popups().await?;
+
         tokio::try_join!(
             self.call("Emulation.setScriptExecutionDisabled", json!({ "value": true })),
             self.call("Page.stopLoading", json!({})),
@@ -825,6 +827,22 @@ impl Page {
         tokio::try_join!(self.call("Network.clearBrowserCookies", json!({})), clear_origins)?;
 
         Ok(())
+    }
+
+    /// Closes the windows and tabs the page opened. One left in front of it would keep it hidden, and
+    /// Chrome doesn't draw a hidden page: its animations never end, so nothing on it can be clicked.
+    async fn close_popups(&self) -> Result<()> {
+        let targets = self.connection.call(None, "Target.getTargets", json!({})).await?;
+
+        let popups = targets["targetInfos"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|target| target["type"] == "page" && target["browserContextId"] == *self.context_id)
+            .filter(|target| target["targetId"] != *self.main_frame_id)
+            .map(|target| self.connection.call(None, "Target.closeTarget", json!({ "targetId": target["targetId"] })));
+
+        futures_util::future::try_join_all(popups).await.map(drop)
     }
 
     /// Undoes every override a test can set through the driver or CDP: viewport, locale, timezone,

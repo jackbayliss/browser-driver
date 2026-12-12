@@ -116,3 +116,19 @@ it('closes a dialog left open', function () {
 
     expect($page->evaluate('document.title'))->toBe('Basics');
 });
+
+it('closes the windows a page opened', function () {
+    $page = recycled(function ($page) {
+        $page->goto(fixtureUrl('popup.html'))->click('#open');
+
+        expect($page->evaluate('document.visibilityState'))->toBe('hidden');
+    });
+
+    $page->goto(fixtureUrl('basics.html'));
+
+    // Chrome only draws a page that nothing is in front of, and animations wait to be drawn.
+    $drawn = $page->evaluate('new Promise((resolve) => { requestAnimationFrame(() => resolve(true)); setTimeout(() => resolve(false), 1500) })');
+
+    expect($page->evaluate('document.visibilityState'))->toBe('visible')
+        ->and($drawn)->toBeTrue();
+});
