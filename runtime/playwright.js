@@ -643,9 +643,7 @@
             const attached = () => found(selector, timeout);
 
             // Checks answer at once, so let a change in progress finish first, as waits do.
-            if (shortTimers.size > 0) {
-                await timersRun();
-            }
+            await changesRun();
 
             switch (method) {
                 case 'isVisible':
@@ -748,9 +746,7 @@
         // Evaluates as Playwright does: the expression is run, and if it gives a function, that's
         // called with the argument. Values go both ways in Playwright's serialized form.
         async evaluatePlaywright(expression, arg) {
-            if (shortTimers.size > 0) {
-                await timersRun();
-            }
+            await changesRun();
 
             const source = /^(async\s+)?function[\s(*]/.test(expression.trim()) ? `(${expression})` : expression;
             let value = (0, eval)(source);
@@ -785,6 +781,8 @@
 
         // Calls a function with every element the selector finds, as Locator.evaluateAll() does.
         async evalOnSelectorAll(selector, expression, arg) {
+            await changesRun();
+
             const source = /^(async\s+)?function[\s(*]/.test(expression.trim()) ? `(${expression})` : expression;
 
             return serialize(await (0, eval)(source)($$(selector), deserialize(arg?.value)));

@@ -21,6 +21,15 @@ it('waits for a slow page as long as the timeout says, even when it changes', fu
     expect($page->goto(fixtureUrl('slow-page'))->run('read', ['#heading']))->toBe('Worth the wait');
 });
 
+it('sees what a page focuses by itself, which Chrome does a moment after it loads', function () {
+    $page = page();
+    $focused = fn () => $page->goto(fixtureUrl('autofocus.html'))
+        ->run('evalOnSelectorAll', ['pw=#email', 'elements => elements.some((element) => element === document.activeElement)', null]);
+
+    // It's a race, so one visit proves nothing.
+    expect(array_filter(array_map($focused, range(1, 50)), fn ($result) => $result !== ['b' => true]))->toBe([]);
+});
+
 it('follows a link it clicks and waits for the new page', function () {
     $page = page()->goto(fixtureUrl('basics.html'))->click('#next');
 

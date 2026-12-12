@@ -48,6 +48,7 @@
 
     const nativeSetTimeout = globalThis.setTimeout;
     const nativeClearTimeout = globalThis.clearTimeout;
+    const nativeRequestAnimationFrame = globalThis.requestAnimationFrame;
     const shortTimers = new Set();
 
     globalThis.setTimeout = function (callback, delay, ...args) {
@@ -79,6 +80,27 @@
 
         poll();
     });
+
+    // Chrome focuses an autofocus element as it draws the next frame, which can be after the page has
+    // loaded. It does so once per document, so only the first check of one waits for that frame.
+    let autofocused = false;
+
+    const autofocusRun = () => new Promise((resolve) => {
+        autofocused = document.readyState === 'complete';
+        nativeRequestAnimationFrame(() => resolve());
+        nativeSetTimeout(resolve, TIMERS_RUN_MS);
+    });
+
+    // For checks that answer at once: lets what the page is in the middle of doing finish first.
+    const changesRun = async () => {
+        if (!autofocused && document.querySelector('[autofocus]')) {
+            await autofocusRun();
+        }
+
+        if (shortTimers.size > 0) {
+            await timersRun();
+        }
+    };
 
     // Elements handed out to clients by number, for WebDriver-style element references. A handle
     // goes stale when its element leaves the document, and every handle goes with a navigation.
