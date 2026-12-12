@@ -116,3 +116,17 @@ it('closes a dialog left open', function () {
 
     expect($page->evaluate('document.title'))->toBe('Basics');
 });
+
+it('runs the scripts of every page it opens', function () {
+    foreach (range(1, 25) as $visit) {
+        $page = recycled(fn ($page) => $page->goto(fixtureUrl('basics.html')));
+
+        $page->goto(fixtureUrl('dialogs.html'));
+
+        expect($page->evaluate("document.getElementById('alert').onclick !== null"))->toBeTrue();
+
+        // Hand every page back now, so the next visit gets one that's been used.
+        array_map(fn ($page) => $page->release(), OpenPages::$pages);
+        OpenPages::$pages = [];
+    }
+});

@@ -210,16 +210,15 @@ impl Page {
         let before = self.load.borrow().loads;
         let mut load = self.load.clone();
 
-        let navigate = self.call("Page.navigate", json!({ "url": url }));
-
-        // A recycled page was frozen on its last document; thaw it in the same round trip as the navigation.
+        // A recycled page was frozen on its last document. It's thawed before the navigation, not in
+        // the same round trip: Chrome could start on the new document first, and leave its scripts out.
         let thawing = self.frozen.swap(false, Ordering::Relaxed);
 
-        let result = if thawing {
-            tokio::try_join!(self.call("Emulation.setScriptExecutionDisabled", json!({ "value": false })), navigate)?.1
-        } else {
-            navigate.await?
-        };
+        if thawing {
+            self.call("Emulation.setScriptExecutionDisabled", json!({ "value": false })).await?;
+        }
+
+        let result = self.call("Page.navigate", json!({ "url": url })).await?;
 
         if let Some(error) = result.get("errorText").and_then(Value::as_str) {
             bail!("navigating to {url} failed: {error}");
