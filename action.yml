@@ -24,13 +24,26 @@ outputs:
 runs:
   using: composite
   steps:
+    # Chrome's libraries come from apt, which fails when any package source on the runner is down, so
+    # they're only installed on a machine without a Chrome, as one with it has them already.
+    - name: See if Chrome's libraries are installed
+      id: libraries
+      if: inputs.chrome != ''
+      shell: bash
+      run: |
+        if command -v google-chrome > /dev/null; then
+          echo "missing=false" >> "$GITHUB_OUTPUT"
+        else
+          echo "missing=true" >> "$GITHUB_OUTPUT"
+        fi
+
     - name: Install Chrome ${{ inputs.chrome }}
       id: chrome
       if: inputs.chrome != ''
       uses: browser-actions/setup-chrome@v2
       with:
         chrome-version: ${{ inputs.chrome }}
-        install-dependencies: true
+        install-dependencies: ${{ steps.libraries.outputs.missing }}
 
     - name: Point Browser Driver at its cache and Chrome
       shell: bash
