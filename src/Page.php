@@ -327,12 +327,13 @@ class Page
     }
 
     /**
-     * Send a command for this page, in its frame, and return the value.
+     * Send a command for this page, in its frame, and return the value. The page's timeout goes with
+     * it, so changing it applies from the next command.
      */
     protected function send(string $command, array $payload = []): mixed
     {
         $target = $this->frame === null ? ['page' => $this->id] : ['page' => $this->id, 'frame' => $this->frame];
 
-        return $this->driver->send($command, $target + $payload);
+        return $this->driver->send($command, $target + $payload + ['timeout' => $this->timeout]);
     }
 }

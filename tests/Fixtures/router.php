@@ -42,6 +42,10 @@ switch ($path) {
         echo json_encode(['ok' => true]);
 
         return true;
+    case '/slow-page':
+        echo '<h1 id="heading">Worth the wait</h1><img src="/slow?ms=1000">';
+
+        return true;
 }
 
 return false;
