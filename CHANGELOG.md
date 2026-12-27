@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.4.0
+
+- A `popup` command, and `Page::popup()`, drive a window or tab that a page opened
+
 ## v0.3.1
 
 - A click that loads a page no longer fails with "Inspected target navigated or closed" when the page goes away before the driver has finished

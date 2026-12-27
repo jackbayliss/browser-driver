@@ -149,6 +149,9 @@ pub struct Page {
     load_timeout: Option<Duration>,
     /// The main-world execution context of every frame, by frame id, kept up to date from events.
     contexts: watch::Receiver<HashMap<String, i64>>,
+    /// A window or tab that another page opened. It shares that page's context, so it's closed
+    /// by itself and never used again.
+    popup: bool,
 }
 
 impl Page {
@@ -159,6 +162,11 @@ impl Page {
         let target = connection.call(None, "Target.createTarget", json!({ "url": "about:blank", "browserContextId": context_id })).await?;
         let target_id = target["targetId"].as_str().context("no targetId")?.to_owned();
 
+        Self::attach(connection, context_id, target_id, animation_speed).await
+    }
+
+    /// Takes on a window or tab as a page, with the runtime in it.
+    async fn attach(connection: Connection, context_id: String, target_id: String, animation_speed: f64) -> Result<Self> {
         let attached = connection.call(None, "Target.attachToTarget", json!({ "targetId": target_id, "flatten": true })).await?;
         let session_id: Arc<str> = attached["sessionId"].as_str().context("no sessionId")?.into();
 
@@ -207,6 +215,7 @@ impl Page {
             timeout_ms: 5_000,
             load_timeout: None,
             contexts,
+            popup: false,
         })
     }
 
@@ -878,15 +887,8 @@ impl Page {
     /// Closes the windows and tabs the page opened. One left in front of it would keep it hidden, and
     /// Chrome doesn't draw a hidden page: its animations never end, so nothing on it can be clicked.
     async fn close_popups(&self) -> Result<()> {
-        let targets = self.connection.call(None, "Target.getTargets", json!({})).await?;
-
-        let popups = targets["targetInfos"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter(|target| target["type"] == "page" && target["browserContextId"] == *self.context_id)
-            .filter(|target| target["targetId"] != *self.main_frame_id)
-            .map(|target| self.connection.call(None, "Target.closeTarget", json!({ "targetId": target["targetId"] })));
+        let popups =
+            self.popups().await?.into_iter().map(|target| self.connection.call(None, "Target.closeTarget", json!({ "targetId": target })));
 
         futures_util::future::try_join_all(popups).await.map(drop)
     }
@@ -917,8 +919,69 @@ impl Page {
         Ok(Value::Null)
     }
 
+    /// Waits for a window or tab that this page opened, and takes it on as a page of its own.
+    pub(crate) async fn popup(&self, animation_speed: f64) -> Result<Page> {
+        let mut events = self.connection.events();
+
+        // Turning discovery on again doesn't repeat what's already there, so that's asked for after.
+        self.connection.call(None, "Target.setDiscoverTargets", json!({ "discover": true })).await?;
+
+        let target = match self.popups().await?.pop() {
+            Some(target) => target,
+            None => timeout(self.timeout(), async {
+                loop {
+                    match events.recv().await {
+                        Ok(event) if event.method == "Target.targetCreated" && self.opened(&event.params["targetInfo"]) => {
+                            break Ok(event.params["targetInfo"]["targetId"].as_str().unwrap_or_default().to_owned());
+                        }
+                        Ok(_) | Err(broadcast::error::RecvError::Lagged(_)) => {}
+                        Err(error) => break Err(anyhow!(error)),
+                    }
+                }
+            })
+            .await
+            .context("the page didn't open a window or tab")??,
+        };
+
+        let mut page = Self::attach(self.connection.clone(), self.context_id.clone(), target, animation_speed).await?;
+        page.popup = true;
+        page.timeout_ms = self.timeout_ms;
+
+        Ok(page)
+    }
+
+    /// Whether Chrome's description of a target is of a window or tab that this page's test opened.
+    fn opened(&self, target: &Value) -> bool {
+        target["type"] == "page" && target["browserContextId"] == *self.context_id && target["targetId"] != *self.main_frame_id
+    }
+
+    /// The ids of the windows and tabs that are open besides this one.
+    async fn popups(&self) -> Result<Vec<String>> {
+        let targets = self.connection.call(None, "Target.getTargets", json!({})).await?;
+
+        Ok(targets["targetInfos"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|target| self.opened(target))
+            .filter_map(|target| target["targetId"].as_str().map(str::to_owned))
+            .collect())
+    }
+
+    pub(crate) fn is_popup(&self) -> bool {
+        self.popup
+    }
+
     pub async fn close(self) -> Result<()> {
         self.listener.abort();
+
+        if self.popup {
+            // It may have closed itself, as a sign-in window does, which is just as good.
+            let _ = self.connection.call(None, "Target.closeTarget", json!({ "targetId": self.main_frame_id })).await;
+
+            return Ok(());
+        }
+
         self.connection.call(None, "Target.disposeBrowserContext", json!({ "browserContextId": self.context_id })).await.map(drop)
     }
 

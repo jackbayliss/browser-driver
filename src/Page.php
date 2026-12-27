@@ -313,6 +313,15 @@ class Page
     }
 
     /**
+     * Wait for a window or tab that the page opened, and get it as a page of its own. Releasing it
+     * closes it.
+     */
+    public function popup(): static
+    {
+        return new static($this->driver, $this->send('popup'), $this->timeout);
+    }
+
+    /**
      * Hand the page back to be reset and reused.
      */
     public function release(): void

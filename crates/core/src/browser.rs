@@ -291,6 +291,11 @@ impl Browser {
         Ok(page)
     }
 
+    /// Waits for a window or tab that the page opened, to drive it too.
+    pub async fn popup(&self, opener: &Page) -> Result<Page> {
+        opener.popup(self.animation_speed).await
+    }
+
     /// Whether Chrome's window is showing, for a person to watch.
     pub fn is_headed(&self) -> bool {
         !self.headless
@@ -317,6 +322,10 @@ impl Browser {
         let sender = self.pool.sender.clone();
 
         tokio::spawn(async move {
+            if page.is_popup() {
+                return drop(page.close().await);
+            }
+
             match page.unless_crashed(page.reset()).await {
                 Ok(()) => drop(sender.send(page)),
                 Err(_) => drop(page.close().await),

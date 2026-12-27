@@ -159,6 +159,23 @@ it('forgets how long a page had to load', function () {
     expect($page->goto(fixtureUrl('slow-page'))->run('read', ['#heading']))->toBe('Worth the wait');
 });
 
+it('drives a window that a page opens, and goes back to the page once it closes', function () {
+    $page = page()->goto(fixtureUrl('popup.html'))->click('#open');
+    $popup = $page->popup();
+
+    expect($popup->run('read', ['#heading']))->toBe('Second page');
+
+    $popup->release();
+
+    expect($page->evaluate('document.visibilityState'))->toBe('visible');
+});
+
+it('says when a page opened no window', function () {
+    $page = page(timeout: 200)->goto(fixtureUrl('basics.html'));
+
+    expect(fn () => $page->popup())->toThrow(DriverException::class, "didn't open a window or tab");
+});
+
 it('closes the windows a page opened', function () {
     $page = recycled(function ($page) {
         $page->goto(fixtureUrl('popup.html'))->click('#open');
