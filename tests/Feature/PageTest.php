@@ -64,11 +64,11 @@ it('goes back and forward through history', function () {
 it('waits for elements to appear rather than polling for them', function () {
     $page = page()->goto(fixtureUrl('basics.html'))->click('#later');
 
-    $started = microtime(true);
     $page->expectText('#late', 'Arrived late');
 
-    // The element arrives 250ms after the click; an event-driven wait notices within a frame or two.
-    expect((microtime(true) - $started) * 1000)->toBeLessThan(400);
+    // Timed from when it arrived, in the page, so a slow runner's click and timer don't count. An
+    // event-driven wait notices within a frame or two.
+    expect($page->evaluate('performance.now() - window.arrived'))->toBeLessThan(150);
 });
 
 it('fails a wait that runs out with what it was waiting for', function () {
