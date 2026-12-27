@@ -167,7 +167,10 @@ it('drives a window that a page opens, and goes back to the page once it closes'
 
     $popup->release();
 
-    expect($page->evaluate('document.visibilityState'))->toBe('visible');
+    // The page draws again as soon as nothing is in front of it.
+    $drawn = $page->evaluate('new Promise((resolve) => { requestAnimationFrame(() => resolve(true)); setTimeout(() => resolve(false), 1500) })');
+
+    expect($drawn)->toBeTrue();
 });
 
 it('says when a page opened no window', function () {

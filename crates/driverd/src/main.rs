@@ -150,7 +150,14 @@ async fn handle(browser: &Browser, pages: &mut HashMap<String, Page>, next_page:
 
     match cmd {
         "release" => {
-            browser.release(pages.remove(name).with_context(|| format!("no page {name}"))?);
+            let page = pages.remove(name).with_context(|| format!("no page {name}"))?;
+
+            // A popup is closed before answering, as the page that opened it is hidden until then.
+            if page.is_popup() {
+                page.close().await?;
+            } else {
+                browser.release(page);
+            }
             return Ok(Value::Null);
         }
         "close" => {

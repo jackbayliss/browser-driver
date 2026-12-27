@@ -968,7 +968,7 @@ impl Page {
             .collect())
     }
 
-    pub(crate) fn is_popup(&self) -> bool {
+    pub fn is_popup(&self) -> bool {
         self.popup
     }
 
