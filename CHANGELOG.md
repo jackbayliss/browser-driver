@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.3.1
+
+- A click that loads a page no longer fails with "Inspected target navigated or closed" when the page goes away before the driver has finished
+
 ## v0.3.0
 
 - A Docker image, `ghcr.io/jackbayliss/browser-driver`, with Chrome in it and a screen you can watch from your own browser. Set `BROWSER_DRIVER_URL` to where it's running, and Dusk and Pest use it with every option they have. It replaces the setup to copy in v0.2.3

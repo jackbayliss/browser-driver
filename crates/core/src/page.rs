@@ -503,8 +503,11 @@ impl Page {
     ) -> Result<()> {
         // A form submits one task after the input that triggered it. A round trip through the
         // renderer's main thread runs that task, so its navigation request is buffered by now.
-        if self.unless_dialog(self.call("Runtime.evaluate", json!({ "expression": "0" }))).await?.is_none() {
-            return Ok(());
+        match self.unless_dialog(self.call("Runtime.evaluate", json!({ "expression": "0" }))).await {
+            Ok(None) => return Ok(()),
+            // The page can be replaced before it answers, which means the input worked.
+            Err(error) if !is_navigation(&error.to_string()) => return Err(error),
+            _ => {}
         }
 
         if self.requested_navigation(events) {

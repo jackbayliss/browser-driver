@@ -45,6 +45,14 @@ it('follows a link it clicks and waits for the new page', function () {
         ->and($page->run('read', ['#heading']))->toBe('Second page');
 });
 
+it('takes a page that goes away just after a click as the click working', function () {
+    $page = page();
+    $submit = fn () => $page->goto(fixtureUrl('submit.html'))->click('#submit')->url();
+
+    // It's a race, so one click proves nothing.
+    expect(array_unique(array_map($submit, range(1, 50))))->toBe([fixtureUrl('second.html').'?']);
+});
+
 it('goes back and forward through history', function () {
     $page = page()->goto(fixtureUrl('basics.html'))->click('#next')->back();
 
