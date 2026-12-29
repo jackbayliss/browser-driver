@@ -235,7 +235,7 @@ impl Page {
     }
 
     pub async fn goto(&self, url: &str) -> Result<()> {
-        let before = self.load.borrow().loads;
+        let before = *self.load.borrow();
         let mut load = self.load.clone();
 
         // A recycled page was frozen on its last document. It's thawed before the navigation, not in
@@ -252,9 +252,25 @@ impl Page {
             bail!("navigating to {url} failed: {error}");
         }
 
-        timeout(self.load_timeout(), load.wait_for(|state| state.loads > before && !state.loading))
-            .await
-            .with_context(|| format!("timed out waiting for {url} to load"))??;
+        // Going to a fragment of the document already here only scrolls, so there's no load to wait
+        // for. A recycled page's document is the last test's, though, so that one is loaded again.
+        let same_document = result.get("loaderId").is_none();
+
+        if same_document && thawing {
+            self.call("Page.reload", json!({})).await?;
+        }
+
+        let jumped = same_document && !thawing;
+
+        timeout(
+            self.load_timeout(),
+            load.wait_for(|state| match jumped {
+                true => state.within_document > before.within_document,
+                false => state.loads > before.loads && !state.loading,
+            }),
+        )
+        .await
+        .with_context(|| format!("timed out waiting for {url} to load"))??;
 
         // The frozen document stays behind in history, unless this visit was to the same URL,
         // which takes over its entry. Either way, this test's history starts here.

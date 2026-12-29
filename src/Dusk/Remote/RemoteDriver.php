@@ -5,6 +5,7 @@ namespace BrowserDriver\Dusk\Remote;
 use BrowserDriver\DriverException;
 use BrowserDriver\Page;
 use Facebook\WebDriver\Exception\NoSuchElementException;
+use Facebook\WebDriver\Exception\ScriptTimeoutException;
 use Facebook\WebDriver\Exception\StaleElementReferenceException;
 use Facebook\WebDriver\Remote\DesiredCapabilities;
 use Facebook\WebDriver\WebDriverBy;
@@ -26,6 +27,11 @@ class RemoteDriver
     public array $mouse = [0, 0];
 
     public int $modifiers = 0;
+
+    /**
+     * How long an async script has to call back, in seconds. WebDriver gives it thirty.
+     */
+    public float $scriptTimeout = 30;
 
     public function __construct(public Page $page)
     {
@@ -81,7 +87,13 @@ class RemoteDriver
 
     public function executeAsyncScript($script, array $arguments = [])
     {
-        $script = "return new Promise((resolve) => { const args = [...arguments, resolve]; (function () { {$script}\n}).apply(null, args); });";
+        $milliseconds = (int) ($this->scriptTimeout * 1000);
+
+        $script = "return new Promise((resolve, reject) => {
+            const expired = setTimeout(() => reject(new Error('script timeout')), {$milliseconds});
+            const args = [...arguments, (value) => { clearTimeout(expired); resolve(value); }];
+            (function () { {$script}\n}).apply(null, args);
+        });";
 
         return $this->executeScript($script, $arguments);
     }
@@ -106,7 +118,7 @@ class RemoteDriver
 
     public function manage()
     {
-        return new Options($this->page);
+        return new Options($this);
     }
 
     public function getKeyboard()
@@ -146,6 +158,10 @@ class RemoteDriver
         } catch (DriverException $e) {
             if (str_contains($e->getMessage(), 'stale element reference')) {
                 throw new StaleElementReferenceException($e->getMessage());
+            }
+
+            if (str_contains($e->getMessage(), 'script timeout')) {
+                throw new ScriptTimeoutException($e->getMessage());
             }
 
             throw $e;

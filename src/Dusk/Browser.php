@@ -98,7 +98,14 @@ class Browser extends DuskBrowser
 
     public function refresh()
     {
-        $this->leaveFor($this->driverPage->url());
+        $url = $this->driverPage->url();
+
+        // Visiting a URL with a fragment again only scrolls to it, so ask the page to reload.
+        if (str_contains($url, '#')) {
+            return $this->waitForReload(fn () => $this->script('location.reload()'), 300);
+        }
+
+        $this->leaveFor($url);
 
         return $this;
     }
@@ -475,6 +482,15 @@ class Browser extends DuskBrowser
         }
 
         return $this;
+    }
+
+    /**
+     * Dusk reads every browser's console when browse() ends, one the test has already quit
+     * included. There's nothing left to read, and ChromeDriver lets that pass.
+     */
+    public function storeConsoleLog($name)
+    {
+        return $this->released ? $this : parent::storeConsoleLog($name);
     }
 
     /**

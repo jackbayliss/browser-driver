@@ -191,3 +191,15 @@ it('saves screenshots', function () {
 
     expect(file_get_contents($path, length: 8))->toBe("\x89PNG\r\n\x1a\n");
 });
+
+it('visits a URL with a fragment again without waiting for a load that never comes', function () {
+    $page = page();
+    $page->goto(fixtureUrl('basics.html#here'));
+    $page->evaluate('window.kept = true');
+
+    $page->goto(fixtureUrl('basics.html#here'))->goto(fixtureUrl('basics.html#there'));
+
+    // As in WebDriver, the document only scrolled: nothing was loaded again.
+    expect($page->url())->toBe(fixtureUrl('basics.html#there'))
+        ->and($page->evaluate('window.kept'))->toBeTrue();
+});

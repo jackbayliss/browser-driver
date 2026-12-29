@@ -194,3 +194,14 @@ it('closes the windows a page opened', function () {
     expect($page->evaluate('document.visibilityState'))->toBe('visible')
         ->and($drawn)->toBeTrue();
 });
+
+it('loads the document afresh when the last test left it on the same fragment', function () {
+    $next = recycled(function ($page) {
+        $page->goto(fixtureUrl('basics.html#here'));
+        $page->evaluate('window.leftBehind = true');
+    });
+
+    $next->goto(fixtureUrl('basics.html#here'));
+
+    expect($next->evaluate('window.leftBehind === undefined'))->toBeTrue();
+});

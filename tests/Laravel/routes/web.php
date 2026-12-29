@@ -17,6 +17,9 @@ Route::view('/s7', 'scenarios.s7');
 Route::view('/s8', 'scenarios.s8');
 Route::view('/s9', 'scenarios.s9');
 Route::view('/api', 'scenarios.api');
+Route::view('/assertions', 'scenarios.assertions')->name('assertions');
+Route::view('/waits', 'scenarios.waits');
+Route::view('/actions', 'scenarios.actions');
 Route::get('/slow', fn () => '<h1>Worth the wait</h1><img src="/slow/image">');
 Route::get('/slow/image', function () {
     sleep(6);

@@ -7,14 +7,16 @@ use Facebook\WebDriver\Cookie;
 use Facebook\WebDriver\Exception\NoSuchCookieException;
 
 /**
- * Cookies for the page's current URL, as WebDriver's manage() sees them. Window sizing, timeouts
- * and logs are accepted and ignored.
+ * Cookies for the page's current URL, as WebDriver's manage() sees them. Window sizing is accepted
+ * and ignored.
  */
 class Options
 {
-    public function __construct(protected Page $page)
+    protected Page $page;
+
+    public function __construct(protected RemoteDriver $driver)
     {
-        //
+        $this->page = $driver->page;
     }
 
     public function getCookies()
@@ -90,7 +92,7 @@ class Options
 
     public function timeouts()
     {
-        return $this->window();
+        return new Timeouts($this->driver);
     }
 
     /**
