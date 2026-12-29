@@ -45,6 +45,7 @@
     // of 0s. Checks let them run first, so they never act on a change that's only half done.
     const SHORT_TIMER_MS = 20;
     const TIMERS_RUN_MS = 50;
+    const AUTOFOCUS_MS = 1000;
 
     const nativeSetTimeout = globalThis.setTimeout;
     const nativeClearTimeout = globalThis.clearTimeout;
@@ -85,10 +86,12 @@
     // loaded. It does so once per document, so only the first check of one waits for that frame.
     let autofocused = false;
 
+    // A busy machine can be slow to draw, so this waits far longer than it takes, and for a second
+    // frame. The limit is only reached where no frames are drawn at all, as in a hidden page.
     const autofocusRun = () => new Promise((resolve) => {
         autofocused = document.readyState === 'complete';
-        nativeRequestAnimationFrame(() => resolve());
-        nativeSetTimeout(resolve, TIMERS_RUN_MS);
+        nativeRequestAnimationFrame(() => nativeRequestAnimationFrame(() => resolve()));
+        nativeSetTimeout(resolve, AUTOFOCUS_MS);
     });
 
     // For checks that answer at once: lets what the page is in the middle of doing finish first.
