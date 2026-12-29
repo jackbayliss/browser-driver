@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.4.1
+
+- Going to the URL the browser is already on, with a `#fragment`, no longer waits for a load that never comes
+- Dusk's `waitForEvent()` gives up after its seconds when the event never fires. It used to wait forever
+- Quitting an extra browser inside `browse()` no longer fails with "no page"
+
 ## v0.4.0
 
 - A `popup` command, and `Page::popup()`, drive a window or tab that a page opened
