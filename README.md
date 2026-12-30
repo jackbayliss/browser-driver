@@ -140,7 +140,7 @@ The driver downloads its daemon on first use and starts Chrome for you. Each pag
 | Method | What it does |
 | --- | --- |
 | `goto($url)`, `back()`, `forward()` | Navigate, and wait for the page to load. |
-| `click($selector, $options)` | Click with real, trusted mouse events once the element is visible, enabled, still and uncovered. A click that navigates waits for the new page. Options: `button`, `clickCount`, `modifiers`. |
+| `click($selector, $options)` | Click with real, trusted mouse events once the element is visible, enabled, still and uncovered. It's scrolled into view first, inside a scrolling container too. A click that navigates waits for the new page. Options: `button`, `clickCount`, `modifiers`. |
 | `fill($selector, $text)` | Replace a field's contents with trusted typing. |
 | `keys($selector, $keys)` | Type text, named keys and chords, as Dusk's `keys()` takes them: `['abc', ['{shift}', 'de'], '{enter}']`. |
 | `drag($selector, $target)` | Drag onto another element, or by an `[x, y]` offset. Native HTML5 drags included. |
