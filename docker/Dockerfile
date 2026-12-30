@@ -16,7 +16,7 @@ LABEL org.opencontainers.image.licenses=MIT
 
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
-        chromium fonts-liberation fonts-noto-cjk fonts-noto-color-emoji \
+        chromium chromium-l10n fonts-liberation fonts-noto-cjk fonts-noto-color-emoji \
         tigervnc-standalone-server tigervnc-tools novnc websockify tini \
     && rm -rf /var/lib/apt/lists/* \
     && useradd --create-home browser

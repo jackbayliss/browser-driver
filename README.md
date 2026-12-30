@@ -321,6 +321,16 @@ For example, to watch a test run:
 BROWSER_DRIVER_HEADED=1 vendor/bin/pest --filter="signs in"
 ```
 
+### Setting the language
+
+Chrome is in US English unless you say otherwise, so a date field reads `01022003` as 2 January. To type dates the British way, and get 1 February:
+
+```bash
+BROWSER_DRIVER_CHROME_ARGS="--lang=en-GB"
+```
+
+This works on Linux, on Windows and with the [Docker image](#docker). On macOS, Chrome uses the system's language instead.
+
 ## Troubleshooting
 
 **"Could not start Chrome".** No Chrome was found. Install Google Chrome or Chromium, or set `BROWSER_DRIVER_CHROME` to the browser's full path.

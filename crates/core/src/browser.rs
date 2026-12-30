@@ -151,6 +151,11 @@ impl Chrome {
         let mut command = Command::new(executable);
         command.arg("--remote-debugging-port=0").arg(format!("--user-data-dir={}", profile.display())).args(args);
 
+        // On Linux, Chrome takes its language from the environment and ignores --lang.
+        if let Some(language) = args.iter().rev().find_map(|arg| arg.strip_prefix("--lang=")) {
+            command.env("LANGUAGE", language.replace('-', "_"));
+        }
+
         let mut child =
             command.arg("about:blank").stdout(Stdio::null()).stderr(Stdio::piped()).kill_on_drop(true).spawn().with_context(|| {
                 format!(
