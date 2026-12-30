@@ -361,6 +361,23 @@
     // until their transition ends, even when the element clicked isn't the one moving.
     const isTransitioning = () => document.getAnimations().some((animation) => animation instanceof CSSTransition && animation.playState === 'running');
 
+    // Whether the point is scrolled out of a container's view, though it may still be inside the window.
+    const isScrolledAway = (el, x, y) => {
+        for (let node = el.parentElement; node && node !== el.ownerDocument.body; node = node.parentElement) {
+            const { overflowX, overflowY } = getComputedStyle(node);
+
+            if (overflowX !== 'visible' || overflowY !== 'visible') {
+                const box = node.getBoundingClientRect();
+
+                if (x < box.left || x > box.right || y < box.top || y > box.bottom) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    };
+
     // The point to click, once the element is visible, enabled, still, and not covered by anything
     // else, and the page has no transition in progress.
     const clickablePoint = (el, local = false) => {
@@ -369,19 +386,34 @@
         }
 
         const view = el.ownerDocument.defaultView;
-        let rect = el.getBoundingClientRect();
+        const rect = el.getBoundingClientRect();
+        let x, y;
+
+        const isHit = () => {
+            const { left, top, width, height } = el.getBoundingClientRect();
+            [x, y] = [left + width / 2, top + height / 2];
+
+            const hit = el.ownerDocument.elementFromPoint(x, y);
+
+            return hit !== null && (hit === el || el.contains(hit));
+        };
+
+        const scroll = () => el.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
 
         if (rect.top < 0 || rect.left < 0 || rect.bottom > view.innerHeight || rect.right > view.innerWidth) {
-            el.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
-            rect = el.getBoundingClientRect();
+            scroll();
         }
 
-        const x = rect.left + rect.width / 2;
-        const y = rect.top + rect.height / 2;
-        const hit = el.ownerDocument.elementFromPoint(x, y);
+        if (!isHit()) {
+            if (!isScrolledAway(el, x, y)) {
+                return null;
+            }
 
-        if (!hit || (hit !== el && !el.contains(hit))) {
-            return null;
+            scroll();
+
+            if (!isHit()) {
+                return null;
+            }
         }
 
         // Inside frames, the point moves by each frame's content box to reach the top viewport,
