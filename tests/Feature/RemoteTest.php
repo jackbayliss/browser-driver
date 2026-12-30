@@ -77,6 +77,24 @@ it('copies files over to it', function () {
     });
 });
 
+it("copies files over for Dusk's attach(), which sets them over CDP", function () {
+    remotely(function (Driver $driver) {
+        $page = $driver->newPage();
+        $page->goto(fixtureUrl('basics.html'));
+        $page->evaluate("document.body.innerHTML = '<input type=file>'");
+
+        file_put_contents($path = sys_get_temp_dir().'/browser-driver-dusk.txt', 'From Dusk');
+
+        $input = $page->cdp('Runtime.evaluate', ['expression' => "document.querySelector('input')"]);
+        $page->cdp('DOM.setFileInputFiles', ['files' => [$path], 'objectId' => $input['result']['objectId']]);
+
+        // Gone from here, so what the page reads is the copy.
+        unlink($path);
+
+        expect($page->evaluate("document.querySelector('input').files[0].text()"))->toBe('From Dusk');
+    });
+});
+
 it('says when there is no browser there', function () {
     new Driver(['url' => '127.0.0.1:1']);
 })->throws(DriverException::class, 'could not reach the browser at 127.0.0.1:1');

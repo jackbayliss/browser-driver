@@ -251,7 +251,7 @@ docker compose exec app vendor/bin/pest tests/Browser
 
 With Laravel Sail, add `BROWSER_DRIVER_URL` to the `laravel.test` service. There's no Dockerfile to publish and nothing to rebuild.
 
-It works for Dusk and for Pest, on Intel and ARM. The browser uses your tests' own network, so `localhost`, `laravel.test` and every other name mean the same to it as they do to your app.
+It works for Dusk and for Pest, on Intel and ARM. The browser uses your tests' own network, so `localhost`, `laravel.test` and every other name mean the same to it as they do to your app. Files that a test attaches are copied over to it, so there's no folder to share between the two.
 
 ### Watching tests
 
