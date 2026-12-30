@@ -745,7 +745,14 @@ impl Page {
     /// Sends any CDP command to the page's session, for features the driver has no command for yet.
     /// If the command opens a dialog (setting files can fire a change handler that alerts), Chrome
     /// holds its reply until the dialog closes, so it returns null and leaves the dialog to handle.
-    pub async fn cdp(&self, method: &str, params: Value) -> Result<Value> {
+    /// Files are copied to where Chrome is first, as Dusk's attach() sets them with this command.
+    pub async fn cdp(&self, method: &str, mut params: Value) -> Result<Value> {
+        if method == "DOM.setFileInputFiles" {
+            let files: Vec<String> = serde_json::from_value(params["files"].take())?;
+
+            params["files"] = json!(futures_util::future::try_join_all(files.iter().map(|file| self.connection.share_file(file))).await?);
+        }
+
         Ok(self.unless_dialog(self.call(method, params)).await?.unwrap_or(Value::Null))
     }
 
@@ -832,7 +839,6 @@ impl Page {
     pub async fn set_files(&self, frame: Option<&str>, selector: &str, files: &[String]) -> Result<()> {
         self.run_in(frame, "present", json!([selector, self.timeout_ms]), true).await?;
 
-        let files = futures_util::future::try_join_all(files.iter().map(|file| self.connection.share_file(file))).await?;
         let object = self.object_in(frame, selector).await?.with_context(|| format!("{selector} was not found"))?;
         let set = self.cdp("DOM.setFileInputFiles", json!({ "files": files, "objectId": object })).await;
         let _ = self.call("Runtime.releaseObject", json!({ "objectId": object })).await;
